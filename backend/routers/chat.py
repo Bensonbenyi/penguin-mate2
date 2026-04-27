@@ -15,6 +15,7 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from services.embedding import EmbeddingError
 from services.intent import IntentClassificationError
 from services.knowledge_base import KnowledgeBaseError
+from services.llm import LLMServiceError
 from services.notifier import build_group_answer_notification, build_pending_notify_to_admin
 from services.runtime import Phase2Services, get_phase2_services
 from state.memory import memory_state
@@ -105,8 +106,7 @@ def chat_group(payload: GroupChatRequest) -> dict:
 
     if pipeline_result.xiaoq_reply is None:
         logger.info(
-            "Message ignored after phase3 routing. intent=%s route=%s",
-            pipeline_result.intent,
+            "Message ignored after phase3 routing. route=%s",
             pipeline_result.route,
         )
         return {"user_message": user_message, "xiaoq_reply": None}
@@ -131,8 +131,7 @@ def chat_group(payload: GroupChatRequest) -> dict:
         pending_id=pending_id,
     )
     logger.info(
-        "Phase3 handled group message. intent=%s route=%s confidence=%s raw_confidence=%s pending_id=%s",
-        pipeline_result.intent,
+        "Phase3 handled group message. route=%s confidence=%s raw_confidence=%s pending_id=%s",
         pipeline_result.route,
         pipeline_result.xiaoq_reply.confidence,
         pipeline_result.xiaoq_reply.raw_confidence,
@@ -211,16 +210,21 @@ async def chat_private_admin(request: Request) -> dict:
             reply_content = "收到！知识库已更新 ✅ 当前没有待确认问题。"
         else:
             memory_state.mark_pending_as_answered(pending_id=latest_pending["id"])
+            user_facing_answer = _generate_user_facing_answer_for_pending(
+                pending_question=latest_pending["question"],
+                official_update=content,
+                phase2_services=phase2_services,
+            )
             group_notification = memory_state.append_xiaoq_group_notification(
                 content=build_group_answer_notification(
                     username=latest_pending["username"],
                     question=latest_pending["question"],
-                    answer=content,
+                    answer=user_facing_answer,
                 )
             )
             memory_state.append_xiaoq_private_message(
                 target_user_id=latest_pending["user_id"],
-                content=f"关于「{latest_pending['question']}」，主办方已确认：{content}",
+                content=f"关于「{latest_pending['question']}」，主办方已确认：{user_facing_answer}",
             )
             reply_content = f"收到！知识库已更新 ✅ 我已经去群里通知「{latest_pending['username']}」了～"
     else:
@@ -351,3 +355,34 @@ def _ingest_supplement_chunks(*, chunks: list[str], filename: str | None, phase2
             detail="failed to update knowledge base",
         ) from exc
     return len(documents)
+
+
+def _generate_user_facing_answer_for_pending(
+    *,
+    pending_question: str,
+    official_update: str,
+    phase2_services: Phase2Services,
+) -> str:
+    knowledge_chunks = _collect_all_knowledge_chunks(phase2_services=phase2_services)
+    try:
+        return phase2_services.rag_answer_service.generate_pending_resolution(
+            question=pending_question,
+            official_update=official_update,
+            knowledge_chunks=knowledge_chunks,
+        )
+    except LLMServiceError:
+        logger.warning("Failed to generate user-facing pending resolution, fallback to truncated official update.", exc_info=True)
+        return _truncate_for_user(official_update)
+
+
+def _collect_all_knowledge_chunks(*, phase2_services: Phase2Services) -> list[str]:
+    count = phase2_services.knowledge_base.count()
+    records = phase2_services.knowledge_base.list_records(limit=max(count, 1))
+    return [record.document.strip() for record in records if record.document.strip()]
+
+
+def _truncate_for_user(text: str, *, max_length: int = 80) -> str:
+    cleaned = text.strip().replace("\n", " ")
+    if len(cleaned) <= max_length:
+        return cleaned
+    return f"{cleaned[: max_length - 3]}..."

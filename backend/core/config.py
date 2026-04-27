@@ -3,7 +3,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import ValidationError, field_validator, model_validator
+from pydantic import ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,9 +19,6 @@ class Settings(BaseSettings):
     PRESET_DATA_FILE: str = "data/preset/contest_info.csv"
     RAG_PREFILTER_TOP_K: int = 1
     RAG_PREFILTER_THRESHOLD: float = 0.4
-    RAG_RETRIEVAL_TOP_K: int = 3
-    RAG_CONFIDENCE_MEDIUM_THRESHOLD: float = 0.5
-    RAG_CONFIDENCE_HIGH_THRESHOLD: float = 0.75
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
@@ -55,14 +52,14 @@ class Settings(BaseSettings):
         value = value.strip()
         return value or None
 
-    @field_validator("RAG_PREFILTER_TOP_K", "RAG_RETRIEVAL_TOP_K")
+    @field_validator("RAG_PREFILTER_TOP_K")
     @classmethod
     def validate_positive_int(cls, value: int) -> int:
         if value <= 0:
             raise ValueError("value must be greater than 0")
         return value
 
-    @field_validator("RAG_PREFILTER_THRESHOLD", "RAG_CONFIDENCE_MEDIUM_THRESHOLD", "RAG_CONFIDENCE_HIGH_THRESHOLD")
+    @field_validator("RAG_PREFILTER_THRESHOLD")
     @classmethod
     def validate_threshold(cls, value: float) -> float:
         if value < 0 or value > 1:
@@ -72,12 +69,6 @@ class Settings(BaseSettings):
     @property
     def cors_origins(self) -> list[str]:
         return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
-
-    @model_validator(mode="after")
-    def validate_confidence_thresholds(self) -> "Settings":
-        if self.RAG_CONFIDENCE_MEDIUM_THRESHOLD > self.RAG_CONFIDENCE_HIGH_THRESHOLD:
-            raise ValueError("RAG_CONFIDENCE_MEDIUM_THRESHOLD cannot be greater than RAG_CONFIDENCE_HIGH_THRESHOLD")
-        return self
 
     @property
     def backend_root(self) -> Path:

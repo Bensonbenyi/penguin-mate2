@@ -41,8 +41,7 @@ class ChatGroupPhase3RouteTests(unittest.TestCase):
             prefilter_passed=True,
             top_score=0.8,
             next_stage_entered=True,
-            intent="B",
-            route="TO_PENDING_B",
+            route="TO_PENDING_LLM",
             xiaoq_reply=XiaoQReplyPlan(
                 content="这个问题我暂时没有确切答案，已经通知主办方确认，稍后会回复你～",
                 confidence="low",
@@ -68,8 +67,7 @@ class ChatGroupPhase3RouteTests(unittest.TestCase):
             prefilter_passed=True,
             top_score=0.82,
             next_stage_entered=True,
-            intent="C",
-            route="IGNORE_C",
+            route="IGNORE_LLM",
             xiaoq_reply=None,
         )
 

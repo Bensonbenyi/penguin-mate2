@@ -6,6 +6,7 @@ from pathlib import Path
 
 from services.embedding import EmbeddingService, HashEmbeddingProvider
 from services.knowledge_base import KnowledgeBase
+from services.llm import GroupReplyDecision
 from services.pipeline import GroupMessagePipeline
 from services.rag_engine import RagEngine
 
@@ -35,18 +36,9 @@ class StaticEmbeddingProvider:
         return [self._vectors[text] for text in texts]
 
 
-class FakeIntentService:
-    def classify_group_message(self, *, message: str) -> str:
-        return "A"
-
-
 class FakeAnswerService:
-    def generate(self, *, question: str, retrieval_items: list) -> object:
-        class _Result:
-            answer = "根据大赛规则，示例答案"
-            confidence = 0.8
-
-        return _Result()
+    def generate(self, *, question: str, knowledge_chunks: list[str]) -> GroupReplyDecision:
+        return GroupReplyDecision(action="ANSWER", content="根据现有资料，示例答案", confidence="high")
 
 
 @unittest.skipUnless(CHROMADB_AVAILABLE and RUNTIME_AVAILABLE, "phase2 integration dependencies are required")
@@ -149,11 +141,10 @@ class RagFlowTests(unittest.TestCase):
 
             pipeline = GroupMessagePipeline(
                 rag_engine=rag_engine,
-                intent_service=FakeIntentService(),
+                knowledge_base=knowledge_base,
                 answer_service=FakeAnswerService(),
                 prefilter_top_k=1,
                 prefilter_threshold=0.4,
-                retrieval_top_k=3,
             )
             related_result = pipeline.process(message="相关问题")
             unrelated_result = pipeline.process(message="无关问题")

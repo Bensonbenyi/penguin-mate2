@@ -3,15 +3,13 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-from services.intent import GroupIntentService, IntentClassificationError
-from services.llm import LLMServiceError, RagAnswerService
+from services.knowledge_base import KnowledgeBase
+from services.llm import DEFAULT_PENDING_REPLY, LLMServiceError, RagAnswerService
 from services.rag_engine import RagEngine
 
 logger = logging.getLogger(__name__)
 
 AI_UNAVAILABLE_REPLY = "暂时无法回答，请稍后再试"
-PENDING_REPLY = "这个问题我暂时没有确切答案，已经通知主办方确认，稍后会回复你～"
-MEDIUM_CONFIDENCE_DISCLAIMER = "（仅基于现有资料，建议以主办方最新通知为准）"
 
 
 @dataclass(frozen=True)
@@ -28,7 +26,6 @@ class GroupPipelineResult:
     prefilter_passed: bool
     top_score: float
     next_stage_entered: bool
-    intent: str | None = None
     route: str = "PREFILTER_REJECT"
     xiaoq_reply: XiaoQReplyPlan | None = None
 
@@ -38,22 +35,16 @@ class GroupMessagePipeline:
         self,
         *,
         rag_engine: RagEngine,
-        intent_service: GroupIntentService,
+        knowledge_base: KnowledgeBase,
         answer_service: RagAnswerService,
         prefilter_top_k: int,
         prefilter_threshold: float,
-        retrieval_top_k: int,
-        medium_confidence_threshold: float = 0.5,
-        high_confidence_threshold: float = 0.75,
     ) -> None:
         self._rag_engine = rag_engine
-        self._intent_service = intent_service
+        self._knowledge_base = knowledge_base
         self._answer_service = answer_service
         self._prefilter_top_k = prefilter_top_k
         self._prefilter_threshold = prefilter_threshold
-        self._retrieval_top_k = retrieval_top_k
-        self._medium_confidence_threshold = medium_confidence_threshold
-        self._high_confidence_threshold = high_confidence_threshold
 
     @property
     def prefilter_threshold(self) -> float:
@@ -72,10 +63,14 @@ class GroupMessagePipeline:
                 next_stage_entered=False,
             )
 
+        knowledge_count = self._knowledge_base.count()
+        knowledge_records = self._knowledge_base.list_records(limit=max(knowledge_count, 1))
+        knowledge_chunks = [record.document for record in knowledge_records if record.document.strip()]
+
         try:
-            intent = self._intent_service.classify_group_message(message=message)
-        except IntentClassificationError:
-            logger.warning("Intent classification failed.", exc_info=True)
+            decision = self._answer_service.generate(question=message, knowledge_chunks=knowledge_chunks)
+        except LLMServiceError:
+            logger.warning("Group decision generation failed.", exc_info=True)
             return GroupPipelineResult(
                 prefilter_passed=True,
                 top_score=prefilter.top_score,
@@ -90,25 +85,23 @@ class GroupMessagePipeline:
                 ),
             )
 
-        if intent == "C":
+        if decision.action == "IGNORE":
             return GroupPipelineResult(
                 prefilter_passed=True,
                 top_score=prefilter.top_score,
                 next_stage_entered=True,
-                intent=intent,
-                route="IGNORE_C",
+                route="IGNORE_LLM",
                 xiaoq_reply=None,
             )
 
-        if intent == "B":
+        if decision.action == "PENDING":
             return GroupPipelineResult(
                 prefilter_passed=True,
                 top_score=prefilter.top_score,
                 next_stage_entered=True,
-                intent=intent,
-                route="TO_PENDING_B",
+                route="TO_PENDING_LLM",
                 xiaoq_reply=XiaoQReplyPlan(
-                    content=PENDING_REPLY,
+                    content=decision.content or DEFAULT_PENDING_REPLY,
                     confidence="low",
                     has_answer=False,
                     pending_required=True,
@@ -116,74 +109,26 @@ class GroupMessagePipeline:
                 ),
             )
 
-        retrieval_items = self._rag_engine.retrieve(query=message, top_k=self._retrieval_top_k)
-        try:
-            generation = self._answer_service.generate(question=message, retrieval_items=retrieval_items)
-        except LLMServiceError:
-            logger.warning("Answer generation failed.", exc_info=True)
-            return GroupPipelineResult(
-                prefilter_passed=True,
-                top_score=prefilter.top_score,
-                next_stage_entered=True,
-                intent=intent,
-                route="AI_UNAVAILABLE",
-                xiaoq_reply=XiaoQReplyPlan(
-                    content=AI_UNAVAILABLE_REPLY,
-                    confidence="low",
-                    has_answer=False,
-                    pending_required=False,
-                    raw_confidence=0.0,
-                ),
-            )
-
-        if generation.confidence >= self._high_confidence_threshold:
-            return GroupPipelineResult(
-                prefilter_passed=True,
-                top_score=prefilter.top_score,
-                next_stage_entered=True,
-                intent=intent,
-                route="ANSWER_HIGH",
-                xiaoq_reply=XiaoQReplyPlan(
-                    content=generation.answer,
-                    confidence="high",
-                    has_answer=True,
-                    pending_required=False,
-                    raw_confidence=generation.confidence,
-                ),
-            )
-
-        if generation.confidence >= self._medium_confidence_threshold:
-            return GroupPipelineResult(
-                prefilter_passed=True,
-                top_score=prefilter.top_score,
-                next_stage_entered=True,
-                intent=intent,
-                route="ANSWER_MEDIUM",
-                xiaoq_reply=XiaoQReplyPlan(
-                    content=self._append_medium_disclaimer(generation.answer),
-                    confidence="medium",
-                    has_answer=True,
-                    pending_required=False,
-                    raw_confidence=generation.confidence,
-                ),
-            )
-
+        confidence = decision.confidence
         return GroupPipelineResult(
             prefilter_passed=True,
             top_score=prefilter.top_score,
             next_stage_entered=True,
-            intent=intent,
-            route="TO_PENDING_A_LOW",
+            route=f"ANSWER_{confidence.upper()}",
             xiaoq_reply=XiaoQReplyPlan(
-                content=PENDING_REPLY,
-                confidence="low",
-                has_answer=False,
-                pending_required=True,
-                raw_confidence=generation.confidence,
+                content=decision.content,
+                confidence=confidence,
+                has_answer=True,
+                pending_required=False,
+                raw_confidence=_confidence_to_score(confidence),
             ),
         )
 
-    def _append_medium_disclaimer(self, answer: str) -> str:
-        if answer.endswith(("。", "！", "？", ".", "!", "?")):
-            return f"{answer}{MEDIUM_CONFIDENCE_DISCLAIMER}"
-        return f"{answer} {MEDIUM_CONFIDENCE_DISCLAIMER}"
+
+def _confidence_to_score(confidence: str) -> float:
+    mapping = {
+        "high": 0.9,
+        "medium": 0.6,
+        "low": 0.3,
+    }
+    return mapping.get(confidence, 0.6)

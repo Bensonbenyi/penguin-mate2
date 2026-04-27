@@ -1,22 +1,23 @@
-## 架构说明（截至 2026-04-27，第五阶段完成 + 交互补充迭代）
+## 架构说明（截至 2026-04-27，System Prompt 注入版群聊流程）
 
-本文描述当前已落地代码结构与职责，覆盖 `plan.md` 第一阶段（1-10）到第五阶段（32-36），并补充当日交互增强：聊天窗口滚动与知识库浏览栏目。
+本文描述当前已落地代码结构与职责，覆盖 `plan.md` 第一阶段（1-10）到第五阶段（32-36），并记录本次关键调整：群聊主决策由“意图分类 + RAG回答”切换为“RAG预筛选 + 全量知识注入 System Prompt 决策”。
 
 ### 一、当前整体数据流
 1. 前端启动调用 `GET /api/init`，加载群聊、私信、pending 快照。
 2. 群聊消息发送调用 `POST /api/chat/group`：
    - 前端先插入“用户消息 + 小Q thinking 占位”；
-   - 后端执行 RAG 预筛选 -> A/B/C 意图分类 -> 回答/转 pending/忽略；
+   - 后端执行 RAG 预筛选 -> 读取知识库全量条目 -> 注入 LLM System Prompt，直接产出 `ANSWER/PENDING/IGNORE`；
    - 返回后前端将 thinking 替换为正式回复（或移除）。
 3. 群消息分支行为：
-   - 预筛选不通过或 C 类：`xiaoq_reply=null`，前端移除 thinking；
-   - A 高/中置信：返回答案，前端展示小Q正常回复；
-   - A 低置信或 B：写入 pending，返回“已通知主办方确认”，前端展示小Q不确定回复；
+   - 预筛选不通过或 LLM 决策 `IGNORE`：`xiaoq_reply=null`，前端移除 thinking；
+   - LLM 决策 `ANSWER`：直接返回模型回答（`high|medium|low` 均可），前端展示小Q正常回复；
+   - LLM 决策 `PENDING`：写入 pending，返回“已通知主办方确认”，前端展示小Q不确定回复；
    - AI 异常：返回固定文案“暂时无法回答，请稍后再试”。
 4. 管理员私信调用 `POST /api/chat/private/admin`：
    - 前端支持文本或 CSV/XLSX 上传；
    - 前端先插入“主办方消息 + 小Q thinking 占位”；
-   - 后端识别 `SUPPLEMENT/ANSWER/OTHER` 并返回小Q私信回复，ANSWER 命中 pending 时返回 `group_notification`。
+   - 后端识别 `SUPPLEMENT/ANSWER/OTHER` 并返回小Q私信回复；
+   - ANSWER 命中 pending 时，会先由 LLM 基于“参赛者问题 + 主办方补充 + 全量知识库”生成面向参赛者的精简回复，再发送 `group_notification`。
 5. 每次发送成功后，前端会静默再次拉取 `GET /api/init` 做快照同步，确保会话预览与排序实时刷新。
 6. 前端进入知识库栏目时调用 `GET /api/knowledge`，展示 ChromaDB 中已入库文档（预设 + 主办方补充）。
 
@@ -32,8 +33,7 @@
   - 关键配置：
     - Chroma：`CHROMA_PERSIST_DIR`、`CHROMA_COLLECTION`
     - preset：`PRESET_DATA_FILE`
-    - RAG：`RAG_PREFILTER_TOP_K`、`RAG_PREFILTER_THRESHOLD`、`RAG_RETRIEVAL_TOP_K`
-    - 置信度：`RAG_CONFIDENCE_MEDIUM_THRESHOLD`、`RAG_CONFIDENCE_HIGH_THRESHOLD`
+    - RAG：`RAG_PREFILTER_TOP_K`、`RAG_PREFILTER_THRESHOLD`（保留第一层预筛选）
     - Embedding：`DASHSCOPE_API_KEY`、`EMBEDDING_MODEL`
     - LLM：`ZHIPU_API_KEY`、`ZHIPU_MODEL`
 
@@ -74,23 +74,24 @@
 - `backend/services/knowledge_base.py`
   - Chroma collection 初始化、upsert、query、list_records（按 `uploaded_at` 倒序读取）。
 - `backend/services/rag_engine.py`
-  - 检索与预筛选。
+  - 向量检索与预筛选（当前群聊仅使用预筛选门控）。
 - `backend/services/intent.py`
-  - 群消息 A/B/C 分类；
   - 管理员私信 `SUPPLEMENT/ANSWER/OTHER` 分类；
   - Provider：GLM（有 key）或规则降级（无 key）。
 - `backend/services/llm.py`
-  - RAG 回答生成与内部 0-1 置信度估计。
+  - 群聊决策生成（System Prompt 注入全量知识，输出 `ANSWER/PENDING/IGNORE`）；
+  - pending 闭环回答重写（把主办方补充改写为针对参赛者原问题的精简答复）；
+  - 私信流程继续沿用专用私信意图逻辑（在 `intent.py`）。
 - `backend/services/pipeline.py`
-  - 群消息流水线编排与分支路由。
+  - 群消息流水线编排：预筛选 -> 全量知识注入 -> LLM 决策 -> 路由。
 - `backend/services/notifier.py`
   - 待确认问题私信模板；
   - 群内 @用户通知模板。
 - `backend/services/runtime.py`
   - 服务容器初始化/获取/重置；
-  - 初始化 GroupIntent、PrivateIntent、RagAnswer、RagEngine；
+  - 初始化 PrivateIntent、GroupDecision(LLM)、RagEngine；
   - 知识库为空时导入 preset；
-  - 外部 key 缺失时回落本地 provider。
+  - 外部 key 缺失时，群聊决策 provider 进入 unavailable 状态（不再使用规则兜底）。
 
 ### 三、前端模块职责（交互补充后）
 - `frontend/src/stores/chat.js`
@@ -144,7 +145,8 @@
 - 第五阶段前端验证：
   - `frontend` 执行 `npm run build` 通过（Vite 构建成功）。
 - 本次补充改动校验：
-  - `backend` 执行 `python -m py_compile main.py routers/knowledge.py services/knowledge_base.py` 通过。
+  - `backend` 执行 `python -m unittest tests.test_phase2_document_parser tests.test_phase2_embedding tests.test_phase2_rag_flow tests.test_phase3_pipeline tests.test_phase3_chat_route tests.test_phase4_private_intent tests.test_phase4_admin_private_route tests.test_phase6_knowledge_route` 通过。
+  - `backend` 执行 `python -m py_compile main.py core/config.py routers/chat.py services/llm.py services/pipeline.py services/runtime.py services/intent.py` 通过。
 
 ### 六、当前阶段边界（明确未实现）
 1. 第六阶段端到端演示脚本回归与发布清单（37-41）尚未开始。

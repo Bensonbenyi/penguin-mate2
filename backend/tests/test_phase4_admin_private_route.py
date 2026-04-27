@@ -27,8 +27,10 @@ class FakeEmbeddingService:
 class FakeKnowledgeBase:
     def __init__(self) -> None:
         self.upsert_calls: list[dict] = []
+        self.documents: list[str] = []
 
     def upsert(self, *, ids: list[str], documents: list[str], embeddings: list[list[float]], metadatas: list[dict]) -> None:
+        self.documents.extend(documents)
         self.upsert_calls.append(
             {
                 "ids": ids,
@@ -38,12 +40,28 @@ class FakeKnowledgeBase:
             }
         )
 
+    def count(self) -> int:
+        return len(self.documents)
+
+    def list_records(self, *, limit: int = 200) -> list:
+        class _Record:
+            def __init__(self, document: str) -> None:
+                self.document = document
+
+        return [_Record(document) for document in self.documents[:limit]]
+
+
+class FakeRagAnswerService:
+    def generate_pending_resolution(self, *, question: str, official_update: str, knowledge_chunks: list[str]) -> str:
+        return f"关于「{question}」，根据主办方确认：本次比赛设有奖金与奖励，详情已公布。"
+
 
 class FakeServices:
     def __init__(self) -> None:
         self.private_intent_service = PrivateIntentService(provider=RuleBasedPrivateIntentProvider())
         self.embedding_service = FakeEmbeddingService()
         self.knowledge_base = FakeKnowledgeBase()
+        self.rag_answer_service = FakeRagAnswerService()
 
 
 @unittest.skipIf(
@@ -100,7 +118,9 @@ class AdminPrivateRoutePhase4Tests(unittest.TestCase):
         data = response.json()
         self.assertIsNotNone(data["group_notification"])
         self.assertIn("@参赛者", data["group_notification"]["content"])
-        self.assertIn("已通知", data["xiaoq_reply"]["content"])
+        self.assertIn("奖品是什么", data["group_notification"]["content"])
+        self.assertNotIn("一等奖10000元，二等奖5000元，三等奖2000元。", data["group_notification"]["content"])
+        self.assertIn("通知", data["xiaoq_reply"]["content"])
 
         pending_after = memory_state.list_pending()
         self.assertEqual(len(pending_after), 1)

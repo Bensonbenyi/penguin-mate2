@@ -1,0 +1,16 @@
+# Python
+backend/.venv/
+**/__pycache__/
+*.pyc
+
+# Node
+frontend/node_modules/
+
+# Env files
+.env
+.env.*
+!backend/.env.example
+!frontend/.env.example
+
+# macOS
+.DS_Store

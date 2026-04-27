@@ -7,6 +7,7 @@ from core.config import get_settings
 from routers.chat import router as chat_router
 from routers.init import router as init_router
 from routers.pending import router as pending_router
+from services.runtime import initialize_phase2_services, reset_phase2_services
 from state.memory import memory_state
 
 
@@ -26,6 +27,11 @@ def create_app() -> FastAPI:
     def on_startup() -> None:
         # Runtime in-memory state is reset on each service startup by design.
         memory_state.reset()
+        initialize_phase2_services(settings)
+
+    @app.on_event("shutdown")
+    def on_shutdown() -> None:
+        reset_phase2_services()
 
     @app.get("/health")
     def health_check() -> dict[str, str]:

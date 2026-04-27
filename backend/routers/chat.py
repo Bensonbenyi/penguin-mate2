@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+import logging
 from typing import Optional
 
 from fastapi import APIRouter
 from pydantic import BaseModel, field_validator
 
+from services.embedding import EmbeddingError
+from services.knowledge_base import KnowledgeBaseError
+from services.runtime import get_phase2_services
 from state.memory import memory_state
+
+logger = logging.getLogger(__name__)
 
 
 class GroupChatRequest(BaseModel):
@@ -53,5 +59,25 @@ def chat_group(payload: GroupChatRequest) -> dict:
         username=payload.username,
         avatar=_resolve_avatar(payload.user_id, payload.username),
         content=payload.content,
+    )
+
+    try:
+        phase2_services = get_phase2_services()
+        pipeline_result = phase2_services.group_pipeline.process(message=payload.content)
+    except (RuntimeError, EmbeddingError, KnowledgeBaseError):
+        logger.warning("RAG prefilter unavailable, skipping xiaoq reply.", exc_info=True)
+        return {"user_message": user_message, "xiaoq_reply": None}
+
+    if not pipeline_result.prefilter_passed:
+        logger.info(
+            "Message ignored by RAG prefilter. top_score=%.4f threshold=%s",
+            pipeline_result.top_score,
+            phase2_services.group_pipeline.prefilter_threshold,
+        )
+        return {"user_message": user_message, "xiaoq_reply": None}
+
+    logger.debug(
+        "Message passed RAG prefilter (score=%.4f). Waiting for phase3 intent routing.",
+        pipeline_result.top_score,
     )
     return {"user_message": user_message, "xiaoq_reply": None}

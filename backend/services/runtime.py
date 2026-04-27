@@ -8,7 +8,13 @@ from pathlib import Path
 from core.config import Settings
 from services.document_parser import DocumentParseError, parse_tabular_file
 from services.embedding import EmbeddingError, EmbeddingService, build_embedding_provider
-from services.intent import GroupIntentService, IntentClassificationError, build_group_intent_provider
+from services.intent import (
+    GroupIntentService,
+    IntentClassificationError,
+    PrivateIntentService,
+    build_group_intent_provider,
+    build_private_intent_provider,
+)
 from services.knowledge_base import KnowledgeBase
 from services.llm import LLMServiceError, RagAnswerService, build_answer_provider
 from services.pipeline import GroupMessagePipeline
@@ -23,6 +29,7 @@ class Phase2Services:
     embedding_service: EmbeddingService
     rag_engine: RagEngine
     group_intent_service: GroupIntentService
+    private_intent_service: PrivateIntentService
     rag_answer_service: RagAnswerService
     group_pipeline: GroupMessagePipeline
 
@@ -68,6 +75,16 @@ def initialize_phase2_services(settings: Settings) -> Phase2Services:
     group_intent_service = GroupIntentService(provider=group_intent_provider)
 
     try:
+        private_intent_provider = build_private_intent_provider(
+            api_key=settings.ZHIPU_API_KEY,
+            model_name=settings.ZHIPU_MODEL,
+        )
+    except IntentClassificationError:
+        logger.warning("Failed to initialize GLM private intent provider, using local fallback.", exc_info=True)
+        private_intent_provider = build_private_intent_provider(api_key=None, model_name=settings.ZHIPU_MODEL)
+    private_intent_service = PrivateIntentService(provider=private_intent_provider)
+
+    try:
         answer_provider = build_answer_provider(
             api_key=settings.ZHIPU_API_KEY,
             model_name=settings.ZHIPU_MODEL,
@@ -88,6 +105,7 @@ def initialize_phase2_services(settings: Settings) -> Phase2Services:
         embedding_service=embedding_service,
         rag_engine=rag_engine,
         group_intent_service=group_intent_service,
+        private_intent_service=private_intent_service,
         rag_answer_service=rag_answer_service,
         group_pipeline=GroupMessagePipeline(
             rag_engine=rag_engine,

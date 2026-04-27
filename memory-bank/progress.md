@@ -1,5 +1,50 @@
 ## 进度记录
 
+### 2026-04-27 里程碑：第四阶段（管理员私信链路）已完成并通过本地验证
+
+对应 `memory-bank/plan.md` 第四阶段 26-31，当前状态：完成。
+
+已完成事项（按计划项归并）：
+1. 扩展管理员私信意图识别：
+   - `services/intent.py` 新增 `SUPPLEMENT/ANSWER/OTHER` 分类能力；
+   - 支持 GLM provider 与规则 fallback；
+   - `services/runtime.py` 启动时注入 `private_intent_service`。
+2. 完成管理员私信接口 `POST /api/chat/private/admin`：
+   - 同时支持 JSON 文本与 multipart 文件上传；
+   - 响应结构对齐设计：`xiaoq_reply + group_notification`。
+3. 完成补充信息入库：
+   - 纯文本补充可直接向量化入库（`source=supplement`）；
+   - 文件补充支持 CSV/XLSX，复用行级 chunk 规则；
+   - 静默更新知识库，不在群内自动广播。
+4. 完成上传约束：
+   - 文件大小上限 10MB；
+   - 非 UTF-8 CSV、列名缺失、空文件、格式不支持返回明确错误；
+   - 空行自动跳过，不做重复行去重。
+5. 完成 pending 回答闭环：
+   - ANSWER 自动匹配最近一条 `status=pending`；
+   - 更新为 `answered`；
+   - 群内新增 @提问用户通知消息；
+   - 管理员收到“已通知参赛者”确认回复。
+6. 扩展运行时消息能力（`state/memory.py`）：
+   - 管理员与小Q私信双向落地；
+   - pending 最近项查询与状态更新；
+   - 小Q群通知消息写入。
+7. 新增通知模板服务 `services/notifier.py`：
+   - pending 推送给管理员模板；
+   - 群内 @用户通知模板。
+8. 补充第四阶段测试：
+   - `test_phase4_private_intent.py`（补充/回答/闲聊/带文件分类）；
+   - `test_phase4_admin_private_route.py`（文本补充、pending 闭环、上传约束）。
+
+阶段4验证结果：
+1. `python3 -m unittest discover -s tests -v`（在 `backend/` 目录）执行通过；受环境依赖影响的用例按既有策略 skip。
+2. `python3 -m unittest -v tests.test_phase4_private_intent`：4/4 通过。
+3. `python3 -m py_compile` 已对第四阶段新增与改动模块通过语法校验。
+
+当前阶段边界（保持不越界）：
+1. 第五阶段前端完整交互（thinking 动画、私信权限细化、上传入口）尚未开始。
+2. 本阶段未推进第六阶段部署与发布准备。
+
 ### 2026-04-27 里程碑：第三阶段（群消息 AI 流水线）已完成并通过本地测试
 
 对应 `memory-bank/plan.md` 第三阶段 18-25，当前状态：完成。

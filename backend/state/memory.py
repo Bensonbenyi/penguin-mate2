@@ -59,6 +59,33 @@ class MemoryState:
             self.group_messages.append(message)
         return deepcopy(message)
 
+    def append_private_message(self, *, user_id: str, username: str, avatar: str, content: str) -> dict[str, Any]:
+        message = {
+            "id": str(uuid4()),
+            "user_id": user_id,
+            "username": username,
+            "avatar": avatar,
+            "content": content,
+            "timestamp": _now_hhmm(),
+            "type": "text",
+        }
+        with self._lock:
+            self.private_messages.setdefault(user_id, []).append(message)
+        return deepcopy(message)
+
+    def append_xiaoq_private_message(self, *, target_user_id: str, content: str) -> dict[str, Any]:
+        message = {
+            "id": str(uuid4()),
+            "username": "小Q",
+            "avatar": "xiaoq",
+            "content": content,
+            "timestamp": _now_hhmm(),
+            "type": "xiaoq",
+        }
+        with self._lock:
+            self.private_messages.setdefault(target_user_id, []).append(message)
+        return deepcopy(message)
+
     def append_xiaoq_group_message(
         self,
         *,
@@ -84,6 +111,19 @@ class MemoryState:
             self.group_messages.append(message)
         return deepcopy(message)
 
+    def append_xiaoq_group_notification(self, *, content: str) -> dict[str, Any]:
+        message: dict[str, Any] = {
+            "id": str(uuid4()),
+            "username": "小Q",
+            "avatar": "xiaoq",
+            "content": content,
+            "timestamp": _now_hhmm(),
+            "type": "xiaoq",
+        }
+        with self._lock:
+            self.group_messages.append(message)
+        return deepcopy(message)
+
     def add_pending_question(self, *, user_id: str, username: str, question: str) -> dict[str, Any]:
         pending = {
             "id": str(uuid4()),
@@ -96,6 +136,22 @@ class MemoryState:
         with self._lock:
             self.pending_questions.append(pending)
         return deepcopy(pending)
+
+    def get_latest_pending_question(self) -> dict[str, Any] | None:
+        with self._lock:
+            for item in reversed(self.pending_questions):
+                if item.get("status") == "pending":
+                    return deepcopy(item)
+        return None
+
+    def mark_pending_as_answered(self, *, pending_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            for item in self.pending_questions:
+                if item.get("id") != pending_id:
+                    continue
+                item["status"] = "answered"
+                return deepcopy(item)
+        return None
 
     def list_pending(self) -> list[dict[str, Any]]:
         with self._lock:

@@ -20,34 +20,41 @@ function handleOpenSession(sessionId) {
   chatStore.openSession(sessionId)
 }
 
-async function handleSend(content) {
-  try {
-    await chatStore.sendCurrentMessage(content)
-  } catch (error) {
-    if (error?.code === 'ECONNABORTED') {
-      chatStore.errorMessage = '发送超时：AI处理较慢，请稍后重试'
-      return
-    }
-    chatStore.errorMessage = '发送失败，请稍后重试'
-  }
+async function handleSend(payload) {
+  await chatStore.sendCurrentMessage(payload)
+}
+
+async function handleRetry() {
+  await chatStore.retryLastAction()
+}
+
+function handleOpenPrivate() {
+  chatStore.openPrivateSession()
 }
 </script>
 
 <template>
-  <main class="w-[390px] h-[800px] overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
+  <main class="flex h-[800px] w-[390px] flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
     <div class="border-b border-slate-200 bg-white p-3">
       <UserSwitcher :model-value="chatStore.currentUser" @update:model-value="handleSwitchUser" />
     </div>
 
-    <p v-if="chatStore.errorMessage" class="bg-rose-50 px-3 py-2 text-xs text-rose-700">
-      {{ chatStore.errorMessage }}
-    </p>
+    <div v-if="chatStore.errorMessage" class="flex items-center justify-between gap-2 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+      <p class="min-w-0 flex-1">{{ chatStore.errorMessage }}</p>
+      <button
+        v-if="chatStore.canRetry"
+        class="rounded-md border border-rose-200 px-2 py-1 text-rose-700 transition hover:bg-rose-100"
+        @click="handleRetry"
+      >
+        重试
+      </button>
+    </div>
 
-    <section v-if="chatStore.loading" class="grid h-[calc(800px-80px)] place-items-center text-sm text-slate-500">
+    <section v-if="chatStore.loading" class="grid flex-1 place-items-center text-sm text-slate-500">
       加载中...
     </section>
 
-    <section v-else class="h-[calc(800px-80px)]">
+    <section v-else class="flex-1">
       <div v-if="chatStore.currentView === 'sessions'" class="h-full bg-slate-50 p-3">
         <SessionList :sessions="chatStore.sessions" @open="handleOpenSession" />
       </div>
@@ -57,10 +64,14 @@ async function handleSend(content) {
         :title="chatStore.currentConversationName"
         :messages="chatStore.currentMessages"
         :can-send="chatStore.canSendCurrentSession"
+        :can-upload="chatStore.canUploadCurrentSession"
+        :sending="chatStore.sending"
+        :show-supplement-shortcut="chatStore.currentUser === 'admin' && chatStore.currentSession === 'group'"
         :hint="chatStore.sessionPermissionHint"
         :current-user-id="chatStore.activeUser.userId"
         @back="chatStore.backToSessions"
         @send="handleSend"
+        @open-private="handleOpenPrivate"
       />
     </section>
   </main>

@@ -15,6 +15,30 @@ export async function sendGroupMessage(payload) {
   return data
 }
 
+export async function sendAdminPrivateMessage({ content = '', file = null }) {
+  if (file) {
+    const formData = new FormData()
+    if (content) {
+      formData.append('content', content)
+    }
+    formData.append('file', file)
+    const { data } = await api.post('/api/chat/private/admin', formData, {
+      timeout: 120000,
+      headers: { 'Content-Type': 'multipart/form-data' }
+    })
+    return data
+  }
+
+  const { data } = await api.post(
+    '/api/chat/private/admin',
+    { content },
+    {
+      timeout: 120000
+    }
+  )
+  return data
+}
+
 export async function fetchPending() {
   const { data } = await api.get('/api/pending')
   return data

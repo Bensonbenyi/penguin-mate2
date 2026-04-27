@@ -1,33 +1,128 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
-import { fetchInitData, sendGroupMessage } from '../api'
+import { fetchInitData, sendAdminPrivateMessage, sendGroupMessage } from '../api'
 
 const USER_MAP = {
   user: { userId: 'user_001', username: '参赛者', roleLabel: '👤 参赛者' },
   admin: { userId: 'admin_001', username: '主办方', roleLabel: '👑 主办方' }
 }
 
-function getLatestContent(messages) {
-  if (!messages || messages.length === 0) {
+function defaultPrivateMessages() {
+  return { admin_001: [], user_001: [] }
+}
+
+function normalizePrivateMessages(payload) {
+  return {
+    admin_001: Array.isArray(payload?.admin_001) ? payload.admin_001 : [],
+    user_001: Array.isArray(payload?.user_001) ? payload.user_001 : []
+  }
+}
+
+function latestMessage(messages) {
+  if (!Array.isArray(messages) || messages.length === 0) {
+    return null
+  }
+  return messages[messages.length - 1]
+}
+
+function sessionPreview(messages) {
+  const latest = latestMessage(messages)
+  if (!latest) {
     return '暂无消息'
   }
-  const latest = messages[messages.length - 1]
+  if (latest.is_thinking) {
+    return '小Q 正在思考...'
+  }
   return latest.content
+}
+
+function hhmmNow() {
+  const now = new Date()
+  const hh = String(now.getHours()).padStart(2, '0')
+  const mm = String(now.getMinutes()).padStart(2, '0')
+  return `${hh}:${mm}`
+}
+
+function createLocalId(prefix) {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+}
+
+function createThinkingMessage(id) {
+  return {
+    id,
+    username: '小Q',
+    avatar: 'xiaoq',
+    content: '',
+    timestamp: hhmmNow(),
+    type: 'xiaoq',
+    is_thinking: true
+  }
+}
+
+function readApiDetail(error) {
+  const detail = error?.response?.data?.detail
+  return typeof detail === 'string' ? detail : ''
+}
+
+function buildErrorMessage(error, fallback) {
+  const detail = readApiDetail(error)
+  if (error?.code === 'ECONNABORTED') {
+    return '请求超时，AI 处理可能较慢，请点击重试。'
+  }
+  if (!error?.response) {
+    return '网络连接失败，请检查后端服务后点击重试。'
+  }
+  if (detail.includes('10MB')) {
+    return '上传失败：文件超过 10MB，请压缩后重试。'
+  }
+  if (detail.includes('only CSV/XLSX files are supported')) {
+    return '上传失败：仅支持 CSV/XLSX 文件。'
+  }
+  if (detail.includes('failed to update knowledge base')) {
+    return '知识库更新失败，请稍后点击重试。'
+  }
+  if (detail) {
+    return `请求失败：${detail}。请点击重试。`
+  }
+  return `${fallback}请点击重试。`
+}
+
+function normalizeSendPayload(payload) {
+  if (typeof payload === 'string') {
+    return { text: payload.trim(), file: null }
+  }
+  const text = typeof payload?.text === 'string' ? payload.text.trim() : ''
+  const file = payload?.file || null
+  return { text, file }
 }
 
 export const useChatStore = defineStore('chat', () => {
   const initialized = ref(false)
   const loading = ref(false)
+  const sending = ref(false)
   const errorMessage = ref('')
+  const lastFailedAction = ref(null)
 
   const currentUser = ref('user')
   const currentView = ref('sessions')
   const currentSession = ref('group')
 
   const groupMessages = ref([])
-  const privateMessages = ref({ admin_001: [], user_001: [] })
+  const privateMessages = ref(defaultPrivateMessages())
   const pending = ref([])
+
+  const sessionActivity = ref({
+    group: 0,
+    private_admin_001: 0,
+    private_user_001: 0
+  })
+  const sessionLatestIds = ref({
+    group: null,
+    private_admin_001: null,
+    private_user_001: null
+  })
+  const activityTick = ref(1)
 
   const activeUser = computed(() => USER_MAP[currentUser.value])
 
@@ -49,49 +144,135 @@ export const useChatStore = defineStore('chat', () => {
     if (currentSession.value === 'group') {
       return true
     }
-    return false
+    return currentUser.value === 'admin'
   })
+
+  const canUploadCurrentSession = computed(() => currentSession.value === 'private' && currentUser.value === 'admin')
 
   const sessionPermissionHint = computed(() => {
     if (currentSession.value === 'group') {
-      return '群聊可发送消息（MVP阶段仅实现群聊发送）'
+      return '群聊支持参赛者/主办方发言，小Q 会自动判断是否回复。'
     }
     if (currentUser.value === 'admin') {
-      return '主办方私信能力在后续阶段接入（本阶段只读）'
+      return '主办方可在此私信小Q，支持文本补充和 CSV/XLSX 上传。'
     }
-    return '参赛者在小Q私信页为只读'
+    return '参赛者在小Q私信页仅可查看通知，不能发送消息。'
   })
 
   const sessions = computed(() => {
-    const privateList = privateMessages.value[activeUser.value.userId] || []
-    return [
+    const privateUserId = activeUser.value.userId
+    const privateSessionKey = `private_${privateUserId}`
+    const list = [
       {
         id: 'group',
         title: '🏆 腾讯PCG AI大赛交流群',
-        preview: getLatestContent(groupMessages.value)
+        preview: sessionPreview(groupMessages.value),
+        activity: sessionActivity.value.group || 0
       },
       {
         id: 'private',
         title: '🐧 小Q (private message)',
-        preview: getLatestContent(privateList)
+        preview: sessionPreview(privateMessages.value[privateUserId] || []),
+        activity: sessionActivity.value[privateSessionKey] || 0
       }
     ]
+    return list.sort((a, b) => b.activity - a.activity)
   })
+
+  const canRetry = computed(() => Boolean(lastFailedAction.value))
+
+  function clearError() {
+    errorMessage.value = ''
+    lastFailedAction.value = null
+  }
+
+  function setError(message, retryAction = null) {
+    errorMessage.value = message
+    lastFailedAction.value = retryAction
+  }
+
+  function bumpSessionActivity(sessionKey) {
+    sessionActivity.value[sessionKey] = activityTick.value
+    activityTick.value += 1
+  }
+
+  function applySnapshot(data) {
+    const nextGroup = Array.isArray(data?.group_messages) ? data.group_messages : []
+    const nextPrivate = normalizePrivateMessages(data?.private_messages)
+    const nextPending = Array.isArray(data?.pending) ? data.pending : []
+
+    const nextLatest = {
+      group: latestMessage(nextGroup)?.id ?? null,
+      private_admin_001: latestMessage(nextPrivate.admin_001)?.id ?? null,
+      private_user_001: latestMessage(nextPrivate.user_001)?.id ?? null
+    }
+
+    if (nextLatest.group && nextLatest.group !== sessionLatestIds.value.group) {
+      bumpSessionActivity('group')
+    }
+    if (
+      nextLatest.private_admin_001 &&
+      nextLatest.private_admin_001 !== sessionLatestIds.value.private_admin_001
+    ) {
+      bumpSessionActivity('private_admin_001')
+    }
+    if (
+      nextLatest.private_user_001 &&
+      nextLatest.private_user_001 !== sessionLatestIds.value.private_user_001
+    ) {
+      bumpSessionActivity('private_user_001')
+    }
+
+    sessionLatestIds.value = nextLatest
+    groupMessages.value = nextGroup
+    privateMessages.value = nextPrivate
+    pending.value = nextPending
+  }
+
+  async function syncSnapshotSilently() {
+    try {
+      const data = await fetchInitData()
+      applySnapshot(data)
+    } catch (_error) {
+      // Keep optimistic UI if snapshot sync fails.
+    }
+  }
+
+  function appendPrivateMessage(userId, message) {
+    if (!Array.isArray(privateMessages.value[userId])) {
+      privateMessages.value[userId] = []
+    }
+    privateMessages.value[userId].push(message)
+    bumpSessionActivity(`private_${userId}`)
+  }
+
+  function replaceMessage(list, messageId, nextMessage) {
+    const index = list.findIndex((item) => item.id === messageId)
+    if (index >= 0) {
+      list.splice(index, 1, nextMessage)
+    }
+  }
+
+  function removeMessage(list, messageId) {
+    const index = list.findIndex((item) => item.id === messageId)
+    if (index >= 0) {
+      list.splice(index, 1)
+    }
+  }
 
   async function initialize() {
     if (loading.value) {
       return
     }
     loading.value = true
-    errorMessage.value = ''
+    clearError()
     try {
       const data = await fetchInitData()
-      groupMessages.value = data.group_messages || []
-      privateMessages.value = data.private_messages || { admin_001: [], user_001: [] }
-      pending.value = data.pending || []
+      applySnapshot(data)
       initialized.value = true
-    } catch (error) {
-      errorMessage.value = '初始化失败，请检查后端是否启动'
+    } catch (_error) {
+      initialized.value = false
+      setError('初始化失败，请检查后端是否启动后重试。', { kind: 'init' })
     } finally {
       loading.value = false
     }
@@ -102,45 +283,193 @@ export const useChatStore = defineStore('chat', () => {
       return
     }
     currentUser.value = nextUser
+    clearError()
   }
 
   function openSession(sessionId) {
     currentSession.value = sessionId
     currentView.value = 'chat'
+    clearError()
+  }
+
+  function openPrivateSession() {
+    currentSession.value = 'private'
+    currentView.value = 'chat'
+    clearError()
   }
 
   function backToSessions() {
     currentView.value = 'sessions'
+    clearError()
   }
 
-  async function sendCurrentMessage(rawContent) {
-    const content = rawContent.trim()
-    if (!content) {
-      return
-    }
-    if (currentSession.value !== 'group') {
-      errorMessage.value = '当前阶段仅支持群聊发送'
-      return
+  async function executeGroupSend(action, withRetry = true) {
+    sending.value = true
+    clearError()
+    const sender = USER_MAP[action.userKey] || USER_MAP.user
+    const userDraftId = createLocalId('local_group_user')
+    const thinkingId = createLocalId('local_group_thinking')
+
+    const optimisticUserMessage = {
+      id: userDraftId,
+      user_id: sender.userId,
+      username: sender.username,
+      avatar: sender.userId === 'admin_001' ? 'admin' : 'user',
+      content: action.content,
+      timestamp: hhmmNow(),
+      type: 'text'
     }
 
-    errorMessage.value = ''
-    const result = await sendGroupMessage({
-      user_id: activeUser.value.userId,
-      username: activeUser.value.username,
-      content
+    groupMessages.value.push(optimisticUserMessage)
+    bumpSessionActivity('group')
+
+    const thinkingMessage = createThinkingMessage(thinkingId)
+    groupMessages.value.push(thinkingMessage)
+    bumpSessionActivity('group')
+
+    try {
+      const result = await sendGroupMessage({
+        user_id: sender.userId,
+        username: sender.username,
+        content: action.content
+      })
+
+      if (result?.user_message) {
+        replaceMessage(groupMessages.value, userDraftId, result.user_message)
+      }
+      if (result?.xiaoq_reply) {
+        replaceMessage(groupMessages.value, thinkingId, result.xiaoq_reply)
+      } else {
+        removeMessage(groupMessages.value, thinkingId)
+      }
+
+      await syncSnapshotSilently()
+      clearError()
+    } catch (error) {
+      removeMessage(groupMessages.value, thinkingId)
+      removeMessage(groupMessages.value, userDraftId)
+      setError(buildErrorMessage(error, '群聊发送失败。'), withRetry ? action : null)
+    } finally {
+      sending.value = false
+    }
+  }
+
+  async function executeAdminPrivateSend(action, withRetry = true) {
+    sending.value = true
+    clearError()
+
+    const adminThreadId = 'admin_001'
+    const draftId = createLocalId('local_private_admin')
+    const thinkingId = createLocalId('local_private_thinking')
+    const visibleContent = action.content || `[上传文件] ${action.file?.name || 'untitled'}`
+
+    appendPrivateMessage(adminThreadId, {
+      id: draftId,
+      user_id: 'admin_001',
+      username: '主办方',
+      avatar: 'admin',
+      content: visibleContent,
+      timestamp: hhmmNow(),
+      type: 'text'
     })
+    appendPrivateMessage(adminThreadId, createThinkingMessage(thinkingId))
 
-    if (result?.user_message) {
-      groupMessages.value.push(result.user_message)
+    try {
+      const result = await sendAdminPrivateMessage({
+        content: action.content,
+        file: action.file
+      })
+
+      const xiaoqReply = {
+        id: createLocalId('local_private_reply'),
+        username: '小Q',
+        avatar: 'xiaoq',
+        content: result?.xiaoq_reply?.content || '收到～',
+        timestamp: result?.xiaoq_reply?.timestamp || hhmmNow(),
+        type: 'xiaoq'
+      }
+      replaceMessage(privateMessages.value[adminThreadId], thinkingId, xiaoqReply)
+
+      if (result?.group_notification) {
+        groupMessages.value.push(result.group_notification)
+        bumpSessionActivity('group')
+      }
+
+      await syncSnapshotSilently()
+      clearError()
+    } catch (error) {
+      removeMessage(privateMessages.value[adminThreadId], thinkingId)
+      removeMessage(privateMessages.value[adminThreadId], draftId)
+      setError(buildErrorMessage(error, '私信发送失败。'), withRetry ? action : null)
+    } finally {
+      sending.value = false
     }
-    if (result?.xiaoq_reply) {
-      groupMessages.value.push(result.xiaoq_reply)
+  }
+
+  async function sendCurrentMessage(payload) {
+    if (sending.value) {
+      return
+    }
+    const normalized = normalizeSendPayload(payload)
+    const content = normalized.text
+    const file = normalized.file
+
+    if (currentSession.value === 'group') {
+      if (!content) {
+        return
+      }
+      await executeGroupSend(
+        {
+          kind: 'group',
+          userKey: currentUser.value,
+          content
+        },
+        true
+      )
+      return
+    }
+
+    if (currentUser.value !== 'admin') {
+      setError('参赛者在小Q私信页仅可查看消息，不能发送。')
+      return
+    }
+
+    if (!content && !file) {
+      return
+    }
+
+    await executeAdminPrivateSend(
+      {
+        kind: 'admin_private',
+        content,
+        file
+      },
+      true
+    )
+  }
+
+  async function retryLastAction() {
+    const action = lastFailedAction.value
+    if (!action || sending.value) {
+      return
+    }
+    if (action.kind === 'init') {
+      await initialize()
+      return
+    }
+    if (action.kind === 'group') {
+      await executeGroupSend(action, true)
+      return
+    }
+    if (action.kind === 'admin_private') {
+      await executeAdminPrivateSend(action, true)
     }
   }
 
   return {
     initialized,
     loading,
+    sending,
     errorMessage,
     currentUser,
     currentView,
@@ -152,12 +481,16 @@ export const useChatStore = defineStore('chat', () => {
     currentConversationName,
     currentMessages,
     canSendCurrentSession,
+    canUploadCurrentSession,
     sessionPermissionHint,
     sessions,
+    canRetry,
     initialize,
     switchUser,
     openSession,
+    openPrivateSession,
     backToSessions,
-    sendCurrentMessage
+    sendCurrentMessage,
+    retryLastAction
   }
 })

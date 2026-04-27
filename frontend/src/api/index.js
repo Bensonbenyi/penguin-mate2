@@ -43,3 +43,10 @@ export async function fetchPending() {
   const { data } = await api.get('/api/pending')
   return data
 }
+
+export async function fetchKnowledgeBase(limit = 200) {
+  const { data } = await api.get('/api/knowledge', {
+    params: { limit }
+  })
+  return data
+}

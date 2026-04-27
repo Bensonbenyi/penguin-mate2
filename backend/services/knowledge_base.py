@@ -17,6 +17,13 @@ class KnowledgeMatch:
     metadata: dict[str, Any]
 
 
+@dataclass(frozen=True)
+class KnowledgeRecord:
+    id: str
+    document: str
+    metadata: dict[str, Any]
+
+
 class KnowledgeBase:
     def __init__(self, *, persist_directory: str | Path, collection_name: str) -> None:
         self._persist_path = Path(persist_directory)
@@ -91,6 +98,33 @@ class KnowledgeBase:
 
         matches.sort(key=lambda item: item.score, reverse=True)
         return matches
+
+    def list_records(self, *, limit: int = 200) -> list[KnowledgeRecord]:
+        if limit <= 0:
+            raise KnowledgeBaseError("limit must be greater than 0")
+
+        result = self._collection.get(
+            limit=limit,
+            include=["documents", "metadatas"],
+        )
+        ids = result.get("ids", [])
+        documents = result.get("documents", [])
+        metadatas = result.get("metadatas", [])
+
+        records: list[KnowledgeRecord] = []
+        for doc_id, document, metadata in zip(ids, documents, metadatas):
+            if not document:
+                continue
+            records.append(
+                KnowledgeRecord(
+                    id=str(doc_id),
+                    document=str(document),
+                    metadata=dict(metadata or {}),
+                )
+            )
+
+        records.sort(key=lambda item: str(item.metadata.get("uploaded_at", "")), reverse=True)
+        return records
 
 
 def _distance_to_similarity(distance: Any) -> float:

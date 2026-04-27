@@ -2,6 +2,7 @@
 import { onMounted } from 'vue'
 
 import ChatWindow from './components/ChatWindow.vue'
+import KnowledgePanel from './components/KnowledgePanel.vue'
 import SessionList from './components/SessionList.vue'
 import UserSwitcher from './components/UserSwitcher.vue'
 import { useChatStore } from './stores/chat'
@@ -31,6 +32,10 @@ async function handleRetry() {
 function handleOpenPrivate() {
   chatStore.openPrivateSession()
 }
+
+function handleSwitchHomeTab(tab) {
+  chatStore.setSessionHomeTab(tab)
+}
 </script>
 
 <template>
@@ -54,9 +59,47 @@ function handleOpenPrivate() {
       加载中...
     </section>
 
-    <section v-else class="flex-1">
-      <div v-if="chatStore.currentView === 'sessions'" class="h-full bg-slate-50 p-3">
-        <SessionList :sessions="chatStore.sessions" @open="handleOpenSession" />
+    <section v-else class="flex-1 min-h-0">
+      <div v-if="chatStore.currentView === 'sessions'" class="flex h-full min-h-0 flex-col bg-slate-50">
+        <div class="min-h-0 flex-1 p-3">
+          <SessionList
+            v-if="chatStore.sessionHomeTab === 'sessions'"
+            class="h-full"
+            :sessions="chatStore.sessions"
+            @open="handleOpenSession"
+          />
+          <KnowledgePanel
+            v-else
+            class="h-full"
+            :items="chatStore.knowledgeItems"
+            :loading="chatStore.knowledgeLoading"
+            :error="chatStore.knowledgeError"
+          />
+        </div>
+        <footer class="grid grid-cols-2 gap-2 border-t border-slate-200 bg-white p-3">
+          <button
+            class="rounded-xl px-3 py-2 text-sm font-medium transition"
+            :class="
+              chatStore.sessionHomeTab === 'sessions'
+                ? 'bg-sky-500 text-white'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+            "
+            @click="handleSwitchHomeTab('sessions')"
+          >
+            会话
+          </button>
+          <button
+            class="rounded-xl px-3 py-2 text-sm font-medium transition"
+            :class="
+              chatStore.sessionHomeTab === 'knowledge'
+                ? 'bg-sky-500 text-white'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+            "
+            @click="handleSwitchHomeTab('knowledge')"
+          >
+            知识库
+          </button>
+        </footer>
       </div>
 
       <ChatWindow

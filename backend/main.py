@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from core.config import get_settings
 from routers.chat import router as chat_router
 from routers.init import router as init_router
+from routers.knowledge import router as knowledge_router
 from routers.pending import router as pending_router
 from services.runtime import initialize_phase2_services, reset_phase2_services
 from state.memory import memory_state
@@ -39,6 +40,7 @@ def create_app() -> FastAPI:
 
     app.include_router(init_router)
     app.include_router(chat_router)
+    app.include_router(knowledge_router)
     app.include_router(pending_router)
     return app
 

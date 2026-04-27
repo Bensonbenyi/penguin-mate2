@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
-import { fetchInitData, sendAdminPrivateMessage, sendGroupMessage } from '../api'
+import { fetchInitData, fetchKnowledgeBase, sendAdminPrivateMessage, sendGroupMessage } from '../api'
 
 const USER_MAP = {
   user: { userId: 'user_001', username: '参赛者', roleLabel: '👤 参赛者' },
@@ -103,14 +103,18 @@ export const useChatStore = defineStore('chat', () => {
   const sending = ref(false)
   const errorMessage = ref('')
   const lastFailedAction = ref(null)
+  const knowledgeLoading = ref(false)
+  const knowledgeError = ref('')
 
   const currentUser = ref('user')
   const currentView = ref('sessions')
   const currentSession = ref('group')
+  const sessionHomeTab = ref('sessions')
 
   const groupMessages = ref([])
   const privateMessages = ref(defaultPrivateMessages())
   const pending = ref([])
+  const knowledgeItems = ref([])
 
   const sessionActivity = ref({
     group: 0,
@@ -229,12 +233,31 @@ export const useChatStore = defineStore('chat', () => {
     pending.value = nextPending
   }
 
+  function applyKnowledgeSnapshot(data) {
+    knowledgeItems.value = Array.isArray(data?.items) ? data.items : []
+  }
+
   async function syncSnapshotSilently() {
     try {
       const data = await fetchInitData()
       applySnapshot(data)
     } catch (_error) {
       // Keep optimistic UI if snapshot sync fails.
+    }
+  }
+
+  async function syncKnowledgeBaseSilently() {
+    knowledgeLoading.value = true
+    try {
+      const data = await fetchKnowledgeBase()
+      applyKnowledgeSnapshot(data)
+      knowledgeError.value = ''
+    } catch (_error) {
+      if (knowledgeItems.value.length === 0) {
+        knowledgeError.value = '知识库加载失败，请稍后重试。'
+      }
+    } finally {
+      knowledgeLoading.value = false
     }
   }
 
@@ -269,6 +292,7 @@ export const useChatStore = defineStore('chat', () => {
     try {
       const data = await fetchInitData()
       applySnapshot(data)
+      await syncKnowledgeBaseSilently()
       initialized.value = true
     } catch (_error) {
       initialized.value = false
@@ -289,6 +313,17 @@ export const useChatStore = defineStore('chat', () => {
   function openSession(sessionId) {
     currentSession.value = sessionId
     currentView.value = 'chat'
+    clearError()
+  }
+
+  function setSessionHomeTab(nextTab) {
+    if (nextTab !== 'sessions' && nextTab !== 'knowledge') {
+      return
+    }
+    sessionHomeTab.value = nextTab
+    if (nextTab === 'knowledge' && !knowledgeLoading.value) {
+      void syncKnowledgeBaseSilently()
+    }
     clearError()
   }
 
@@ -395,7 +430,7 @@ export const useChatStore = defineStore('chat', () => {
         bumpSessionActivity('group')
       }
 
-      await syncSnapshotSilently()
+      await Promise.all([syncSnapshotSilently(), syncKnowledgeBaseSilently()])
       clearError()
     } catch (error) {
       removeMessage(privateMessages.value[adminThreadId], thinkingId)
@@ -477,6 +512,10 @@ export const useChatStore = defineStore('chat', () => {
     groupMessages,
     privateMessages,
     pending,
+    knowledgeItems,
+    knowledgeLoading,
+    knowledgeError,
+    sessionHomeTab,
     activeUser,
     currentConversationName,
     currentMessages,
@@ -489,6 +528,7 @@ export const useChatStore = defineStore('chat', () => {
     switchUser,
     openSession,
     openPrivateSession,
+    setSessionHomeTab,
     backToSessions,
     sendCurrentMessage,
     retryLastAction

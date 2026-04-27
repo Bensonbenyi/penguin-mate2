@@ -4,26 +4,6 @@ import unittest
 
 from services.llm import GroupReplyDecision, LLMServiceError
 from services.pipeline import GroupMessagePipeline
-from services.rag_engine import PrefilterResult, RetrievalItem
-
-
-class FakeRagEngine:
-    def __init__(self, *, top_score: float, retrieval_scores: list[float] | None = None) -> None:
-        self._top_score = top_score
-        scores = retrieval_scores if retrieval_scores is not None else [top_score]
-        self._retrieval_items = [
-            RetrievalItem(
-                id=f"doc_{index}",
-                chunk=f"chunk {index}",
-                score=score,
-                metadata={"source": "preset"},
-            )
-            for index, score in enumerate(scores, start=1)
-        ]
-
-    def prefilter(self, *, query: str, top_k: int, threshold: float) -> PrefilterResult:
-        items = self._retrieval_items[:top_k]
-        return PrefilterResult(passed=self._top_score >= threshold, top_score=self._top_score, items=items)
 
 
 class FakeKnowledgeRecord:
@@ -56,41 +36,20 @@ class ErrorAnswerService:
 
 
 class GroupPipelinePhase3Tests(unittest.TestCase):
-    def test_prefilter_rejects_message(self) -> None:
-        pipeline = GroupMessagePipeline(
-            rag_engine=FakeRagEngine(top_score=0.1),
-            knowledge_base=FakeKnowledgeBase(["作品提交截止时间: 2026-05-20 23:59"]),
-            answer_service=StaticAnswerService(
-                GroupReplyDecision(action="ANSWER", content="根据现有资料，截止时间是5月20日", confidence="high")
-            ),
-            prefilter_top_k=1,
-            prefilter_threshold=0.4,
-        )
-
-        result = pipeline.process(message="无关消息")
-        self.assertFalse(result.prefilter_passed)
-        self.assertIsNone(result.xiaoq_reply)
-        self.assertEqual(result.route, "PREFILTER_REJECT")
-
     def test_llm_ignore_is_ignored(self) -> None:
         pipeline = GroupMessagePipeline(
-            rag_engine=FakeRagEngine(top_score=0.8),
             knowledge_base=FakeKnowledgeBase(["作品提交截止时间: 2026-05-20 23:59"]),
             answer_service=StaticAnswerService(
                 GroupReplyDecision(action="IGNORE", content="", confidence="low")
             ),
-            prefilter_top_k=1,
-            prefilter_threshold=0.4,
         )
 
         result = pipeline.process(message="谢谢小Q")
-        self.assertTrue(result.prefilter_passed)
         self.assertEqual(result.route, "IGNORE_LLM")
         self.assertIsNone(result.xiaoq_reply)
 
     def test_llm_pending_routes_to_pending(self) -> None:
         pipeline = GroupMessagePipeline(
-            rag_engine=FakeRagEngine(top_score=0.7),
             knowledge_base=FakeKnowledgeBase(["作品提交截止时间: 2026-05-20 23:59"]),
             answer_service=StaticAnswerService(
                 GroupReplyDecision(
@@ -99,8 +58,6 @@ class GroupPipelinePhase3Tests(unittest.TestCase):
                     confidence="low",
                 )
             ),
-            prefilter_top_k=1,
-            prefilter_threshold=0.4,
         )
 
         result = pipeline.process(message="奖品是什么")
@@ -113,13 +70,10 @@ class GroupPipelinePhase3Tests(unittest.TestCase):
 
     def test_llm_answer_high_confidence_direct_reply(self) -> None:
         pipeline = GroupMessagePipeline(
-            rag_engine=FakeRagEngine(top_score=0.9),
             knowledge_base=FakeKnowledgeBase(["作品提交截止时间: 2026-05-20 23:59"]),
             answer_service=StaticAnswerService(
                 GroupReplyDecision(action="ANSWER", content="根据现有资料，截止时间是5月20日", confidence="high")
             ),
-            prefilter_top_k=1,
-            prefilter_threshold=0.4,
         )
 
         result = pipeline.process(message="提交截止时间是什么时候？")
@@ -131,13 +85,10 @@ class GroupPipelinePhase3Tests(unittest.TestCase):
 
     def test_llm_answer_medium_confidence_direct_reply(self) -> None:
         pipeline = GroupMessagePipeline(
-            rag_engine=FakeRagEngine(top_score=0.75),
             knowledge_base=FakeKnowledgeBase(["报名需在官网提交"]),
             answer_service=StaticAnswerService(
                 GroupReplyDecision(action="ANSWER", content="根据现有资料，报名需要在官网提交", confidence="medium")
             ),
-            prefilter_top_k=1,
-            prefilter_threshold=0.4,
         )
 
         result = pipeline.process(message="怎么报名？")
@@ -148,13 +99,10 @@ class GroupPipelinePhase3Tests(unittest.TestCase):
 
     def test_llm_answer_low_confidence_still_replies(self) -> None:
         pipeline = GroupMessagePipeline(
-            rag_engine=FakeRagEngine(top_score=0.6),
             knowledge_base=FakeKnowledgeBase(["奖项信息待补充"]),
             answer_service=StaticAnswerService(
                 GroupReplyDecision(action="ANSWER", content="可能有奖金", confidence="low")
             ),
-            prefilter_top_k=1,
-            prefilter_threshold=0.4,
         )
 
         result = pipeline.process(message="奖品是什么？")
@@ -166,11 +114,8 @@ class GroupPipelinePhase3Tests(unittest.TestCase):
 
     def test_ai_unavailable_when_decision_generation_fails(self) -> None:
         pipeline = GroupMessagePipeline(
-            rag_engine=FakeRagEngine(top_score=0.8),
             knowledge_base=FakeKnowledgeBase(["作品提交截止时间: 2026-05-20 23:59"]),
             answer_service=ErrorAnswerService(),
-            prefilter_top_k=1,
-            prefilter_threshold=0.4,
         )
         result = pipeline.process(message="请问规则")
         self.assertEqual(result.route, "AI_UNAVAILABLE")

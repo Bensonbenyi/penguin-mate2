@@ -12,7 +12,6 @@ from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, field_validator
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
-from services.embedding import EmbeddingError
 from services.intent import IntentClassificationError
 from services.knowledge_base import KnowledgeBaseError
 from services.llm import LLMServiceError
@@ -92,16 +91,8 @@ def chat_group(payload: GroupChatRequest) -> dict:
     try:
         phase2_services = get_phase2_services()
         pipeline_result = phase2_services.group_pipeline.process(message=payload.content)
-    except (RuntimeError, EmbeddingError, KnowledgeBaseError):
-        logger.warning("RAG prefilter unavailable, skipping xiaoq reply.", exc_info=True)
-        return {"user_message": user_message, "xiaoq_reply": None}
-
-    if not pipeline_result.prefilter_passed:
-        logger.info(
-            "Message ignored by RAG prefilter. top_score=%.4f threshold=%s",
-            pipeline_result.top_score,
-            phase2_services.group_pipeline.prefilter_threshold,
-        )
+    except (RuntimeError, KnowledgeBaseError):
+        logger.warning("Direct LLM group pipeline unavailable, skipping xiaoq reply.", exc_info=True)
         return {"user_message": user_message, "xiaoq_reply": None}
 
     if pipeline_result.xiaoq_reply is None:
@@ -336,14 +327,12 @@ def _ingest_supplement_chunks(*, chunks: list[str], filename: str | None, phase2
     ]
 
     try:
-        embeddings = phase2_services.embedding_service.embed_texts(documents)
-        phase2_services.knowledge_base.upsert(
+        phase2_services.knowledge_base.add_records(
             ids=ids,
             documents=documents,
-            embeddings=embeddings,
             metadatas=metadatas,
         )
-    except (EmbeddingError, KnowledgeBaseError) as exc:
+    except KnowledgeBaseError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="failed to update knowledge base",

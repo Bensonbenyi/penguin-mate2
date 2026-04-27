@@ -38,9 +38,6 @@ class ChatGroupPhase3RouteTests(unittest.TestCase):
 
     def test_pending_branch_creates_pending_and_returns_pending_id(self) -> None:
         pipeline_result = GroupPipelineResult(
-            prefilter_passed=True,
-            top_score=0.8,
-            next_stage_entered=True,
             route="TO_PENDING_LLM",
             xiaoq_reply=XiaoQReplyPlan(
                 content="这个问题我暂时没有确切答案，已经通知主办方确认，稍后会回复你～",
@@ -64,9 +61,6 @@ class ChatGroupPhase3RouteTests(unittest.TestCase):
 
     def test_ignore_branch_returns_null_reply(self) -> None:
         pipeline_result = GroupPipelineResult(
-            prefilter_passed=True,
-            top_score=0.82,
-            next_stage_entered=True,
             route="IGNORE_LLM",
             xiaoq_reply=None,
         )

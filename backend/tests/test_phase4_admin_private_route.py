@@ -18,24 +18,17 @@ except ModuleNotFoundError:
     RuleBasedPrivateIntentProvider = None
     memory_state = None
 
-
-class FakeEmbeddingService:
-    def embed_texts(self, texts: list[str]) -> list[list[float]]:
-        return [[0.1, 0.2, 0.3] for _ in texts]
-
-
 class FakeKnowledgeBase:
     def __init__(self) -> None:
-        self.upsert_calls: list[dict] = []
+        self.add_record_calls: list[dict] = []
         self.documents: list[str] = []
 
-    def upsert(self, *, ids: list[str], documents: list[str], embeddings: list[list[float]], metadatas: list[dict]) -> None:
+    def add_records(self, *, ids: list[str], documents: list[str], metadatas: list[dict]) -> None:
         self.documents.extend(documents)
-        self.upsert_calls.append(
+        self.add_record_calls.append(
             {
                 "ids": ids,
                 "documents": documents,
-                "embeddings": embeddings,
                 "metadatas": metadatas,
             }
         )
@@ -59,7 +52,6 @@ class FakeRagAnswerService:
 class FakeServices:
     def __init__(self) -> None:
         self.private_intent_service = PrivateIntentService(provider=RuleBasedPrivateIntentProvider())
-        self.embedding_service = FakeEmbeddingService()
         self.knowledge_base = FakeKnowledgeBase()
         self.rag_answer_service = FakeRagAnswerService()
 
@@ -96,8 +88,8 @@ class AdminPrivateRoutePhase4Tests(unittest.TestCase):
 
         self.assertEqual(data["group_notification"], None)
         self.assertIn("知识库已更新", data["xiaoq_reply"]["content"])
-        self.assertEqual(len(self.fake_services.knowledge_base.upsert_calls), 1)
-        self.assertEqual(len(self.fake_services.knowledge_base.upsert_calls[0]["documents"]), 1)
+        self.assertEqual(len(self.fake_services.knowledge_base.add_record_calls), 1)
+        self.assertEqual(len(self.fake_services.knowledge_base.add_record_calls[0]["documents"]), 1)
 
         snapshot = memory_state.snapshot()
         self.assertEqual(len(snapshot["private_messages"]["admin_001"]), 2)

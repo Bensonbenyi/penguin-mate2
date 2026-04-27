@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -10,14 +11,6 @@ class KnowledgeBaseError(RuntimeError):
 
 
 @dataclass(frozen=True)
-class KnowledgeMatch:
-    id: str
-    document: str
-    score: float
-    metadata: dict[str, Any]
-
-
-@dataclass(frozen=True)
 class KnowledgeRecord:
     id: str
     document: str
@@ -25,116 +18,114 @@ class KnowledgeRecord:
 
 
 class KnowledgeBase:
-    def __init__(self, *, persist_directory: str | Path, collection_name: str) -> None:
-        self._persist_path = Path(persist_directory)
-        self._persist_path.mkdir(parents=True, exist_ok=True)
-
-        try:
-            import chromadb
-        except ModuleNotFoundError as exc:  # pragma: no cover - dependency issue
-            raise KnowledgeBaseError("chromadb is not installed") from exc
-
-        self._client = chromadb.PersistentClient(path=str(self._persist_path))
-        self._collection = self._client.get_or_create_collection(
-            name=collection_name,
-            metadata={"hnsw:space": "cosine"},
-        )
+    def __init__(self, *, database_path: str | Path) -> None:
+        self._database_path = Path(database_path)
+        self._database_path.parent.mkdir(parents=True, exist_ok=True)
+        self._initialize_schema()
 
     @property
-    def persist_directory(self) -> Path:
-        return self._persist_path
+    def database_path(self) -> Path:
+        return self._database_path
 
     def count(self) -> int:
-        return int(self._collection.count())
+        query = "SELECT COUNT(*) FROM knowledge_records"
+        try:
+            with self._connect() as connection:
+                row = connection.execute(query).fetchone()
+        except sqlite3.Error as exc:
+            raise KnowledgeBaseError("failed to count knowledge records") from exc
+        return int(row[0] if row else 0)
 
     def is_empty(self) -> bool:
         return self.count() == 0
 
-    def upsert(
+    def add_records(
         self,
         *,
         ids: list[str],
         documents: list[str],
-        embeddings: list[list[float]],
         metadatas: list[dict[str, Any]],
     ) -> None:
-        if not (len(ids) == len(documents) == len(embeddings) == len(metadatas)):
-            raise KnowledgeBaseError("ids/documents/embeddings/metadatas length mismatch")
+        if not (len(ids) == len(documents) == len(metadatas)):
+            raise KnowledgeBaseError("ids/documents/metadatas length mismatch")
 
-        self._collection.upsert(
-            ids=ids,
-            documents=documents,
-            embeddings=embeddings,
-            metadatas=metadatas,
-        )
-
-    def query_by_embedding(self, *, query_embedding: list[float], top_k: int) -> list[KnowledgeMatch]:
-        if top_k <= 0:
-            raise KnowledgeBaseError("top_k must be greater than 0")
-
-        result = self._collection.query(
-            query_embeddings=[query_embedding],
-            n_results=top_k,
-            include=["documents", "distances", "metadatas"],
-        )
-
-        ids = result.get("ids", [[]])[0]
-        documents = result.get("documents", [[]])[0]
-        distances = result.get("distances", [[]])[0]
-        metadatas = result.get("metadatas", [[]])[0]
-
-        matches: list[KnowledgeMatch] = []
-        for doc_id, document, distance, metadata in zip(ids, documents, distances, metadatas):
-            if not document:
-                continue
-            matches.append(
-                KnowledgeMatch(
-                    id=str(doc_id),
-                    document=str(document),
-                    score=_distance_to_similarity(distance),
-                    metadata=dict(metadata or {}),
+        rows = []
+        for record_id, document, metadata in zip(ids, documents, metadatas):
+            rows.append(
+                (
+                    str(record_id),
+                    str(document),
+                    str(metadata.get("source", "supplement")),
+                    str(metadata.get("filename", "")),
+                    str(metadata.get("uploaded_at", "")),
                 )
             )
 
-        matches.sort(key=lambda item: item.score, reverse=True)
-        return matches
+        statement = """
+            INSERT OR REPLACE INTO knowledge_records (
+                id,
+                document,
+                source,
+                filename,
+                uploaded_at
+            ) VALUES (?, ?, ?, ?, ?)
+        """
+        try:
+            with self._connect() as connection:
+                connection.executemany(statement, rows)
+                connection.commit()
+        except sqlite3.Error as exc:
+            raise KnowledgeBaseError("failed to write knowledge records") from exc
 
     def list_records(self, *, limit: int = 200) -> list[KnowledgeRecord]:
         if limit <= 0:
             raise KnowledgeBaseError("limit must be greater than 0")
 
-        result = self._collection.get(
-            limit=limit,
-            include=["documents", "metadatas"],
-        )
-        ids = result.get("ids", [])
-        documents = result.get("documents", [])
-        metadatas = result.get("metadatas", [])
+        query = """
+            SELECT id, document, source, filename, uploaded_at
+            FROM knowledge_records
+            ORDER BY uploaded_at DESC, id DESC
+            LIMIT ?
+        """
+        try:
+            with self._connect() as connection:
+                rows = connection.execute(query, (limit,)).fetchall()
+        except sqlite3.Error as exc:
+            raise KnowledgeBaseError("failed to read knowledge records") from exc
 
         records: list[KnowledgeRecord] = []
-        for doc_id, document, metadata in zip(ids, documents, metadatas):
-            if not document:
-                continue
+        for row in rows:
             records.append(
                 KnowledgeRecord(
-                    id=str(doc_id),
-                    document=str(document),
-                    metadata=dict(metadata or {}),
+                    id=str(row["id"]),
+                    document=str(row["document"]),
+                    metadata={
+                        "source": str(row["source"] or "supplement"),
+                        "filename": str(row["filename"] or ""),
+                        "uploaded_at": str(row["uploaded_at"] or ""),
+                    },
                 )
             )
-
-        records.sort(key=lambda item: str(item.metadata.get("uploaded_at", "")), reverse=True)
         return records
 
+    def _initialize_schema(self) -> None:
+        statement = """
+            CREATE TABLE IF NOT EXISTS knowledge_records (
+                id TEXT PRIMARY KEY,
+                document TEXT NOT NULL,
+                source TEXT NOT NULL,
+                filename TEXT NOT NULL DEFAULT '',
+                uploaded_at TEXT NOT NULL
+            )
+        """
+        try:
+            with self._connect() as connection:
+                connection.execute(statement)
+                connection.commit()
+        except sqlite3.Error as exc:
+            raise KnowledgeBaseError("failed to initialize knowledge database") from exc
 
-def _distance_to_similarity(distance: Any) -> float:
-    try:
-        numeric_distance = float(distance)
-    except (TypeError, ValueError):
-        return 0.0
-    similarity = 1.0 - numeric_distance
-    if similarity < 0:
-        return 0.0
-    if similarity > 1:
-        return 1.0
-    return similarity
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self._database_path)
+        connection.row_factory = sqlite3.Row
+        return connection

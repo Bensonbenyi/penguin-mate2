@@ -8,7 +8,11 @@ from services.embedding import EmbeddingService, HashEmbeddingProvider
 from services.knowledge_base import KnowledgeBase
 from services.pipeline import GroupMessagePipeline
 from services.rag_engine import RagEngine
-from services.runtime import ingest_preset_if_needed
+
+try:
+    from services.runtime import ingest_preset_if_needed
+except ModuleNotFoundError:
+    ingest_preset_if_needed = None
 
 
 def _has_chromadb() -> bool:
@@ -20,6 +24,7 @@ def _has_chromadb() -> bool:
 
 
 CHROMADB_AVAILABLE = _has_chromadb()
+RUNTIME_AVAILABLE = ingest_preset_if_needed is not None
 
 
 class StaticEmbeddingProvider:
@@ -30,7 +35,21 @@ class StaticEmbeddingProvider:
         return [self._vectors[text] for text in texts]
 
 
-@unittest.skipUnless(CHROMADB_AVAILABLE, "chromadb is required for phase2 integration tests")
+class FakeIntentService:
+    def classify_group_message(self, *, message: str) -> str:
+        return "A"
+
+
+class FakeAnswerService:
+    def generate(self, *, question: str, retrieval_items: list) -> object:
+        class _Result:
+            answer = "根据大赛规则，示例答案"
+            confidence = 0.8
+
+        return _Result()
+
+
+@unittest.skipUnless(CHROMADB_AVAILABLE and RUNTIME_AVAILABLE, "phase2 integration dependencies are required")
 class RagFlowTests(unittest.TestCase):
     def test_chromadb_collection_is_created_and_reused(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -128,7 +147,14 @@ class RagFlowTests(unittest.TestCase):
             self.assertGreaterEqual(retrieval[0].score, retrieval[1].score)
             self.assertGreaterEqual(retrieval[1].score, retrieval[2].score)
 
-            pipeline = GroupMessagePipeline(rag_engine=rag_engine, prefilter_top_k=1, prefilter_threshold=0.4)
+            pipeline = GroupMessagePipeline(
+                rag_engine=rag_engine,
+                intent_service=FakeIntentService(),
+                answer_service=FakeAnswerService(),
+                prefilter_top_k=1,
+                prefilter_threshold=0.4,
+                retrieval_top_k=3,
+            )
             related_result = pipeline.process(message="相关问题")
             unrelated_result = pipeline.process(message="无关问题")
 

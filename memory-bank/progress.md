@@ -1,5 +1,34 @@
 ## 进度记录
 
+### 2026-04-27 里程碑：第三阶段（群消息 AI 流水线）已完成并通过本地测试
+
+对应 `memory-bank/plan.md` 第三阶段 18-25，当前状态：完成。
+
+已完成事项（按计划项归并）：
+1. 新增群消息 A/B/C 意图分类服务：`services/intent.py`，支持 GLM 与本地规则 fallback。
+2. 新增 RAG 生成回答服务：`services/llm.py`，内部产出 0-1 置信度，并由 pipeline 映射为 `high/medium/low`。
+3. 重构 `services/pipeline.py`，实现主链路：预筛选 -> 分类 -> 检索生成 -> 路由（A高/A中/A低转B/B/C）。
+4. 接通低置信转 pending、B 入 pending、C 忽略、AI 异常固定文案（`暂时无法回答，请稍后再试`）。
+5. 改造 `POST /api/chat/group`：
+   - 对齐第3阶段响应结构；
+   - `xiaoq_reply` 增加 `confidence`、`has_answer`、可选 `pending_id`；
+   - pending 分支落库到内存态。
+6. 扩展运行时状态 `state/memory.py`：
+   - 新增小Q群消息写入能力；
+   - 新增 pending 问题写入能力。
+7. 增加第三阶段测试：
+   - `test_phase3_pipeline.py`（覆盖所有路由分支）
+   - `test_phase3_chat_route.py`（覆盖 pending_id 与忽略分支）
+
+阶段3验证结果：
+1. `python3 -m unittest discover -s tests -v`：通过（当前环境依赖缺失项以 skip 处理）。
+2. 核心新增用例 `test_phase3_pipeline`：7/7 通过。
+3. 关键源码 `py_compile` 校验通过（`pipeline/intent/llm/chat/memory/runtime/config`）。
+
+当前阶段边界（保持不越界）：
+1. 第四阶段管理员私信链路（SUPPLEMENT/ANSWER、文件上传、pending 回答闭环）尚未开始。
+2. 第五阶段前端完整交互（thinking 动画、私信权限、上传入口）尚未开始。
+
 ### 2026-04-27 里程碑：第二阶段（知识库与 RAG 预筛选）已完成并通过本地测试
 
 对应 `memory-bank/plan.md` 第二阶段 11-17，当前状态：完成。

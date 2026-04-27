@@ -2,7 +2,7 @@ import axios from 'axios'
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000',
-  timeout: 10000
+  timeout: 60000
 })
 
 export async function fetchInitData() {
@@ -11,7 +11,7 @@ export async function fetchInitData() {
 }
 
 export async function sendGroupMessage(payload) {
-  const { data } = await api.post('/api/chat/group', payload)
+  const { data } = await api.post('/api/chat/group', payload, { timeout: 120000 })
   return data
 }
 

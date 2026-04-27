@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Literal
 from typing import Optional
 
 from fastapi import APIRouter
@@ -38,9 +39,15 @@ class ChatMessage(BaseModel):
     type: str
 
 
+class XiaoQReply(ChatMessage):
+    confidence: Literal["high", "medium", "low"]
+    has_answer: bool
+    pending_id: Optional[str] = None
+
+
 class GroupChatResponse(BaseModel):
     user_message: ChatMessage
-    xiaoq_reply: Optional[ChatMessage] = None
+    xiaoq_reply: Optional[XiaoQReply] = None
 
 
 def _resolve_avatar(user_id: str, username: str) -> str:
@@ -76,8 +83,35 @@ def chat_group(payload: GroupChatRequest) -> dict:
         )
         return {"user_message": user_message, "xiaoq_reply": None}
 
-    logger.debug(
-        "Message passed RAG prefilter (score=%.4f). Waiting for phase3 intent routing.",
-        pipeline_result.top_score,
+    if pipeline_result.xiaoq_reply is None:
+        logger.info(
+            "Message ignored after phase3 routing. intent=%s route=%s",
+            pipeline_result.intent,
+            pipeline_result.route,
+        )
+        return {"user_message": user_message, "xiaoq_reply": None}
+
+    pending_id: str | None = None
+    if pipeline_result.xiaoq_reply.pending_required:
+        pending = memory_state.add_pending_question(
+            user_id=payload.user_id,
+            username=payload.username,
+            question=payload.content,
+        )
+        pending_id = pending["id"]
+
+    xiaoq_reply = memory_state.append_xiaoq_group_message(
+        content=pipeline_result.xiaoq_reply.content,
+        confidence=pipeline_result.xiaoq_reply.confidence,
+        has_answer=pipeline_result.xiaoq_reply.has_answer,
+        pending_id=pending_id,
     )
-    return {"user_message": user_message, "xiaoq_reply": None}
+    logger.info(
+        "Phase3 handled group message. intent=%s route=%s confidence=%s raw_confidence=%s pending_id=%s",
+        pipeline_result.intent,
+        pipeline_result.route,
+        pipeline_result.xiaoq_reply.confidence,
+        pipeline_result.xiaoq_reply.raw_confidence,
+        pending_id,
+    )
+    return {"user_message": user_message, "xiaoq_reply": xiaoq_reply}

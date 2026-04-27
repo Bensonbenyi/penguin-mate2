@@ -24,6 +24,10 @@ async function handleSend(content) {
   try {
     await chatStore.sendCurrentMessage(content)
   } catch (error) {
+    if (error?.code === 'ECONNABORTED') {
+      chatStore.errorMessage = '发送超时：AI处理较慢，请稍后重试'
+      return
+    }
     chatStore.errorMessage = '发送失败，请稍后重试'
   }
 }

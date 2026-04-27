@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Literal
 from typing import Optional
 
 from fastapi import APIRouter
@@ -16,6 +17,9 @@ class Message(BaseModel):
     content: str
     timestamp: str
     type: str
+    confidence: Optional[Literal["high", "medium", "low"]] = None
+    has_answer: Optional[bool] = None
+    pending_id: Optional[str] = None
 
 
 class PendingItem(BaseModel):

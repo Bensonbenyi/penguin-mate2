@@ -59,6 +59,44 @@ class MemoryState:
             self.group_messages.append(message)
         return deepcopy(message)
 
+    def append_xiaoq_group_message(
+        self,
+        *,
+        content: str,
+        confidence: str,
+        has_answer: bool,
+        pending_id: str | None = None,
+    ) -> dict[str, Any]:
+        message: dict[str, Any] = {
+            "id": str(uuid4()),
+            "username": "小Q",
+            "avatar": "xiaoq",
+            "content": content,
+            "timestamp": _now_hhmm(),
+            "type": "xiaoq",
+            "confidence": confidence,
+            "has_answer": has_answer,
+        }
+        if pending_id:
+            message["pending_id"] = pending_id
+
+        with self._lock:
+            self.group_messages.append(message)
+        return deepcopy(message)
+
+    def add_pending_question(self, *, user_id: str, username: str, question: str) -> dict[str, Any]:
+        pending = {
+            "id": str(uuid4()),
+            "user_id": user_id,
+            "username": username,
+            "question": question,
+            "created_at": _now_hhmm(),
+            "status": "pending",
+        }
+        with self._lock:
+            self.pending_questions.append(pending)
+        return deepcopy(pending)
+
     def list_pending(self) -> list[dict[str, Any]]:
         with self._lock:
             return deepcopy(self.pending_questions)

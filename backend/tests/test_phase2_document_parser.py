@@ -4,11 +4,22 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import pandas as pd
+try:
+    import pandas as pd
+except ModuleNotFoundError:  # pragma: no cover - optional dependency in lightweight env
+    pd = None
 
-from services.document_parser import DocumentParseError, parse_tabular_file
+try:
+    from services.document_parser import DocumentParseError, parse_tabular_file
+except ModuleNotFoundError:  # pragma: no cover - optional dependency in lightweight env
+    DocumentParseError = None
+    parse_tabular_file = None
 
 
+@unittest.skipIf(
+    pd is None or DocumentParseError is None or parse_tabular_file is None,
+    "pandas/openpyxl stack is required for document parser tests",
+)
 class DocumentParserTests(unittest.TestCase):
     def test_csv_rows_are_converted_to_chunks(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -8,7 +8,9 @@ from pathlib import Path
 from core.config import Settings
 from services.document_parser import DocumentParseError, parse_tabular_file
 from services.embedding import EmbeddingError, EmbeddingService, build_embedding_provider
+from services.intent import GroupIntentService, IntentClassificationError, build_group_intent_provider
 from services.knowledge_base import KnowledgeBase
+from services.llm import LLMServiceError, RagAnswerService, build_answer_provider
 from services.pipeline import GroupMessagePipeline
 from services.rag_engine import RagEngine
 
@@ -20,6 +22,8 @@ class Phase2Services:
     knowledge_base: KnowledgeBase
     embedding_service: EmbeddingService
     rag_engine: RagEngine
+    group_intent_service: GroupIntentService
+    rag_answer_service: RagAnswerService
     group_pipeline: GroupMessagePipeline
 
 
@@ -48,6 +52,31 @@ def initialize_phase2_services(settings: Settings) -> Phase2Services:
     embedding_service = EmbeddingService(provider=provider, model_name=settings.EMBEDDING_MODEL)
     rag_engine = RagEngine(knowledge_base=knowledge_base, embedding_service=embedding_service)
 
+    if settings.ZHIPU_API_KEY:
+        logger.info("LLM provider initialized with GLM model: %s", settings.ZHIPU_MODEL)
+    else:
+        logger.warning("ZHIPU_API_KEY is not configured, using local rule-based intent/answer fallback.")
+
+    try:
+        group_intent_provider = build_group_intent_provider(
+            api_key=settings.ZHIPU_API_KEY,
+            model_name=settings.ZHIPU_MODEL,
+        )
+    except IntentClassificationError:
+        logger.warning("Failed to initialize GLM intent provider, using local fallback.", exc_info=True)
+        group_intent_provider = build_group_intent_provider(api_key=None, model_name=settings.ZHIPU_MODEL)
+    group_intent_service = GroupIntentService(provider=group_intent_provider)
+
+    try:
+        answer_provider = build_answer_provider(
+            api_key=settings.ZHIPU_API_KEY,
+            model_name=settings.ZHIPU_MODEL,
+        )
+    except LLMServiceError:
+        logger.warning("Failed to initialize GLM answer provider, using local fallback.", exc_info=True)
+        answer_provider = build_answer_provider(api_key=None, model_name=settings.ZHIPU_MODEL)
+    rag_answer_service = RagAnswerService(provider=answer_provider)
+
     ingest_preset_if_needed(
         knowledge_base=knowledge_base,
         embedding_service=embedding_service,
@@ -58,10 +87,17 @@ def initialize_phase2_services(settings: Settings) -> Phase2Services:
         knowledge_base=knowledge_base,
         embedding_service=embedding_service,
         rag_engine=rag_engine,
+        group_intent_service=group_intent_service,
+        rag_answer_service=rag_answer_service,
         group_pipeline=GroupMessagePipeline(
             rag_engine=rag_engine,
+            intent_service=group_intent_service,
+            answer_service=rag_answer_service,
             prefilter_top_k=settings.RAG_PREFILTER_TOP_K,
             prefilter_threshold=settings.RAG_PREFILTER_THRESHOLD,
+            retrieval_top_k=settings.RAG_RETRIEVAL_TOP_K,
+            medium_confidence_threshold=settings.RAG_CONFIDENCE_MEDIUM_THRESHOLD,
+            high_confidence_threshold=settings.RAG_CONFIDENCE_HIGH_THRESHOLD,
         ),
     )
     return _phase2_services

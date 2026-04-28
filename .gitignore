@@ -16,4 +16,9 @@ frontend/node_modules/
 .DS_Store
 
 #word
-.docx
+*.docx
+
+#Agent
+
+AGENTS.md
+standard.md

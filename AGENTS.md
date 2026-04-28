@@ -158,6 +158,7 @@ On startup: if ChromaDB is empty, load and ingest `data/preset/contest_info.csv`
 
 
 # 重要提示：
-# 写任何代码前必须完整阅读 memory-bank/@architecture.md（包含完整数据库结构）
-# 写任何代码前必须完整阅读 memory-bank/@design.md
-# 每完成一个重大功能或里程碑后，必须更新 memory-bank/@architecture.md
+# 写任何代码前必须完整阅读 memory-bank/plan.md（包含完整数据库结构）
+# 写任何代码前必须完整阅读 memory-bank/update.md
+# 开始阶段之前，阅读memory-bank/progress.md了解当前进度
+# 每完成一个重大功能或里程碑后，必须更新 memory-bank/progress.md

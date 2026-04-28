@@ -37,9 +37,8 @@ class GroupMessagePipeline:
         self._answer_service = answer_service
 
     def process(self, *, message: str) -> GroupPipelineResult:
-        knowledge_count = self._knowledge_base.count()
-        knowledge_records = self._knowledge_base.list_records(limit=max(knowledge_count, 1))
-        knowledge_chunks = [record.document for record in knowledge_records if record.document.strip()]
+        knowledge_text = self._knowledge_base.get_text()
+        knowledge_chunks = [knowledge_text] if knowledge_text.strip() else []
 
         try:
             decision = self._answer_service.generate(question=message, knowledge_chunks=knowledge_chunks)

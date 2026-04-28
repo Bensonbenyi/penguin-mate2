@@ -29,6 +29,10 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  showKnowledgeEditorShortcut: {
+    type: Boolean,
+    default: false
+  },
   hint: {
     type: String,
     default: ''
@@ -39,7 +43,7 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['back', 'send', 'open-private'])
+const emit = defineEmits(['back', 'send', 'open-private', 'open-knowledge-editor'])
 const messageContainerRef = ref(null)
 
 watch(
@@ -60,13 +64,22 @@ watch(
     <header class="flex h-14 items-center border-b border-slate-200 bg-white px-3">
       <button class="mr-2 rounded-lg px-2 py-1 text-slate-600 hover:bg-slate-100" @click="emit('back')">←</button>
       <h2 class="text-sm font-semibold text-slate-800">{{ props.title }}</h2>
-      <button
-        v-if="props.showSupplementShortcut"
-        class="ml-auto rounded-lg px-2 py-1 text-sm text-slate-600 hover:bg-slate-100"
-        @click="emit('open-private')"
-      >
-        📎 补充信息
-      </button>
+      <div class="ml-auto flex items-center gap-1">
+        <button
+          v-if="props.showSupplementShortcut"
+          class="rounded-lg px-2 py-1 text-sm text-slate-600 hover:bg-slate-100"
+          @click="emit('open-private')"
+        >
+          📎 补充信息
+        </button>
+        <button
+          v-if="props.showKnowledgeEditorShortcut"
+          class="rounded-lg px-2 py-1 text-sm text-slate-600 hover:bg-slate-100"
+          @click="emit('open-knowledge-editor')"
+        >
+          📝 知识库
+        </button>
+      </div>
     </header>
 
     <div ref="messageContainerRef" class="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3">

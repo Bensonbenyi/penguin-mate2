@@ -2,6 +2,7 @@
 import { onMounted } from 'vue'
 
 import ChatWindow from './components/ChatWindow.vue'
+import KnowledgeEditor from './components/KnowledgeEditor.vue'
 import KnowledgePanel from './components/KnowledgePanel.vue'
 import SessionList from './components/SessionList.vue'
 import UserSwitcher from './components/UserSwitcher.vue'
@@ -33,6 +34,10 @@ function handleOpenPrivate() {
   chatStore.openPrivateSession()
 }
 
+function handleOpenKnowledgeEditor() {
+  chatStore.openKnowledgeEditor()
+}
+
 function handleSwitchHomeTab(tab) {
   chatStore.setSessionHomeTab(tab)
 }
@@ -60,7 +65,16 @@ function handleSwitchHomeTab(tab) {
     </section>
 
     <section v-else class="flex-1 min-h-0">
-      <div v-if="chatStore.currentView === 'sessions'" class="flex h-full min-h-0 flex-col bg-slate-50">
+      <KnowledgeEditor
+        v-if="chatStore.currentView === 'knowledge-editor'"
+        class="h-full"
+        :content="chatStore.knowledgeContent"
+        :saving="chatStore.knowledgeSaving"
+        :error="chatStore.knowledgeSaveError"
+        @close="chatStore.closeKnowledgeEditor"
+        @save="chatStore.saveKnowledgeText"
+      />
+      <div v-else-if="chatStore.currentView === 'sessions'" class="flex h-full min-h-0 flex-col bg-slate-50">
         <div class="min-h-0 flex-1 p-3">
           <SessionList
             v-if="chatStore.sessionHomeTab === 'sessions'"
@@ -71,7 +85,7 @@ function handleSwitchHomeTab(tab) {
           <KnowledgePanel
             v-else
             class="h-full"
-            :items="chatStore.knowledgeItems"
+            :content="chatStore.knowledgeContent"
             :loading="chatStore.knowledgeLoading"
             :error="chatStore.knowledgeError"
           />
@@ -110,11 +124,13 @@ function handleSwitchHomeTab(tab) {
         :can-upload="chatStore.canUploadCurrentSession"
         :sending="chatStore.sending"
         :show-supplement-shortcut="chatStore.currentUser === 'admin' && chatStore.currentSession === 'group'"
+        :show-knowledge-editor-shortcut="chatStore.currentUser === 'admin' && chatStore.currentSession === 'group'"
         :hint="chatStore.sessionPermissionHint"
         :current-user-id="chatStore.activeUser.userId"
         @back="chatStore.backToSessions"
         @send="handleSend"
         @open-private="handleOpenPrivate"
+        @open-knowledge-editor="handleOpenKnowledgeEditor"
       />
     </section>
   </main>

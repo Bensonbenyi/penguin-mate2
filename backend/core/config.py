@@ -12,8 +12,7 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str
     ZHIPU_MODEL: str
     ZHIPU_API_KEY: str | None = None
-    SQLITE_DB_PATH: str = "data/app.db"
-    PRESET_DATA_FILE: str = "data/preset/contest_info.csv"
+    KNOWLEDGE_BASE_FILE: str = "data/knowledge_base.txt"
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
@@ -31,7 +30,7 @@ class Settings(BaseSettings):
             raise ValueError("value cannot be empty")
         return value.strip()
 
-    @field_validator("SQLITE_DB_PATH", "PRESET_DATA_FILE")
+    @field_validator("KNOWLEDGE_BASE_FILE")
     @classmethod
     def validate_non_empty_string(cls, value: str) -> str:
         value = value.strip()
@@ -56,12 +55,8 @@ class Settings(BaseSettings):
         return Path(__file__).resolve().parent.parent
 
     @property
-    def sqlite_db_path(self) -> Path:
-        return self._resolve_path(self.SQLITE_DB_PATH)
-
-    @property
-    def preset_data_path(self) -> Path:
-        return self._resolve_path(self.PRESET_DATA_FILE)
+    def knowledge_base_path(self) -> Path:
+        return self._resolve_path(self.KNOWLEDGE_BASE_FILE)
 
     def _resolve_path(self, raw_path: str) -> Path:
         path = Path(raw_path)

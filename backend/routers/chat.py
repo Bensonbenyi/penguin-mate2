@@ -1,12 +1,10 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Literal
 from typing import Optional
-from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, field_validator
@@ -315,23 +313,10 @@ def _ingest_supplement_chunks(*, chunks: list[str], filename: str | None, phase2
     if not documents:
         return 0
 
-    now_iso = datetime.now(tz=timezone.utc).isoformat()
-    ids = [f"supplement_{uuid4()}" for _ in documents]
-    metadatas = [
-        {
-            "source": "supplement",
-            "filename": filename or "",
-            "uploaded_at": now_iso,
-        }
-        for _ in documents
-    ]
-
     try:
-        phase2_services.knowledge_base.add_records(
-            ids=ids,
-            documents=documents,
-            metadatas=metadatas,
-        )
+        existing = phase2_services.knowledge_base.get_text()
+        new_text = (existing.rstrip("\n") + "\n\n" + "\n\n".join(documents)).lstrip("\n")
+        phase2_services.knowledge_base.set_text(new_text)
     except KnowledgeBaseError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -365,9 +350,8 @@ def _generate_user_facing_answer_for_pending(
 
 
 def _collect_all_knowledge_chunks(*, phase2_services: Phase2Services) -> list[str]:
-    count = phase2_services.knowledge_base.count()
-    records = phase2_services.knowledge_base.list_records(limit=max(count, 1))
-    return [record.document.strip() for record in records if record.document.strip()]
+    text = phase2_services.knowledge_base.get_text()
+    return [text] if text.strip() else []
 
 
 def _truncate_for_user(text: str, *, max_length: int = 80) -> str:

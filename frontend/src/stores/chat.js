@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
-import { fetchInitData, fetchKnowledgeBase, sendAdminPrivateMessage, sendGroupMessage } from '../api'
+import { fetchInitData, fetchKnowledgeBase, sendAdminPrivateMessage, sendGroupMessage, updateKnowledgeBase } from '../api'
 
 const USER_MAP = {
   user: { userId: 'user_001', username: '参赛者', roleLabel: '👤 参赛者' },
@@ -105,6 +105,9 @@ export const useChatStore = defineStore('chat', () => {
   const lastFailedAction = ref(null)
   const knowledgeLoading = ref(false)
   const knowledgeError = ref('')
+  const knowledgeContent = ref('')
+  const knowledgeSaving = ref(false)
+  const knowledgeSaveError = ref('')
 
   const currentUser = ref('user')
   const currentView = ref('sessions')
@@ -234,7 +237,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   function applyKnowledgeSnapshot(data) {
-    knowledgeItems.value = Array.isArray(data?.items) ? data.items : []
+    knowledgeContent.value = typeof data?.content === 'string' ? data.content : ''
   }
 
   async function syncSnapshotSilently() {
@@ -336,6 +339,30 @@ export const useChatStore = defineStore('chat', () => {
   function backToSessions() {
     currentView.value = 'sessions'
     clearError()
+  }
+
+  function openKnowledgeEditor() {
+    currentView.value = 'knowledge-editor'
+    knowledgeSaveError.value = ''
+  }
+
+  function closeKnowledgeEditor() {
+    currentView.value = currentSession.value ? 'chat' : 'sessions'
+    knowledgeSaveError.value = ''
+  }
+
+  async function saveKnowledgeText(text) {
+    if (knowledgeSaving.value) return
+    knowledgeSaving.value = true
+    knowledgeSaveError.value = ''
+    try {
+      const data = await updateKnowledgeBase(text)
+      knowledgeContent.value = typeof data?.content === 'string' ? data.content : text
+    } catch (_error) {
+      knowledgeSaveError.value = '保存失败，请稍后重试。'
+    } finally {
+      knowledgeSaving.value = false
+    }
   }
 
   async function executeGroupSend(action, withRetry = true) {
@@ -515,6 +542,9 @@ export const useChatStore = defineStore('chat', () => {
     knowledgeItems,
     knowledgeLoading,
     knowledgeError,
+    knowledgeContent,
+    knowledgeSaving,
+    knowledgeSaveError,
     sessionHomeTab,
     activeUser,
     currentConversationName,
@@ -530,6 +560,9 @@ export const useChatStore = defineStore('chat', () => {
     openPrivateSession,
     setSessionHomeTab,
     backToSessions,
+    openKnowledgeEditor,
+    closeKnowledgeEditor,
+    saveKnowledgeText,
     sendCurrentMessage,
     retryLastAction
   }

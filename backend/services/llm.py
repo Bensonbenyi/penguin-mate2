@@ -66,26 +66,22 @@ class ZhipuAnswerProvider:
     def decide_group_message(self, *, question: str, knowledge_chunks: list[str]) -> GroupReplyDecision:
         knowledge_context = _build_knowledge_context(knowledge_chunks)
         system_prompt = (
-            "你是『小Q』，腾讯PCG AI大赛官方群助手。\\n"
-            "你必须仅根据提供的【知识库上下文】作答，不允许编造。\\n\\n"
-            "你需要做三类决策：\\n"
-            "1) ANSWER：问题与大赛相关，且知识库可支持回答。\\n"
-            "2) PENDING：问题与大赛相关，但知识库没有明确答案。\\n"
-            "3) IGNORE：与大赛无关的闲聊/寒暄/无效内容，不回复。\\n\\n"
-            "输出规则：\\n"
-            "- 你只能输出一个 JSON 对象；\\n"
-            "- ANSWER 时 content 为直接回复参赛者的话（<=80字）；\\n"
-            "- PENDING 时 content 为：这个问题我暂时没有确切答案，已经通知主办方确认，稍后会回复你～；\\n"
-            "- IGNORE 时 content 为空字符串；\\n"
-            "- confidence 只能是 high/medium/low。"
+            "你是『小Q』，腾讯PCG AI大赛的官方群助手。\n"
+            "你会收到当前的【知识库内容】和参赛者发送的消息，"
+            "请凭借你自己对内容的理解，自主决定最合适的处理方式。\n\n"
+            "只输出一个 JSON 对象，不要其他任何内容：\n"
+            '{"action":"ANSWER|PENDING|IGNORE","content":"...","confidence":"high|medium|low"}\n\n'
+            "各字段说明：\n"
+            "- ANSWER：给出回答时使用，content 为回复正文（不超过80字）；\n"
+            "- PENDING：需要主办方确认时使用，content 固定为：这个问题我暂时没有确切答案，已经通知主办方确认，稍后会回复你～；\n"
+            "- IGNORE：无需回复时使用，content 为空字符串；\n"
+            "- confidence 只对 ANSWER 有意义（high/medium/low）。"
         )
         user_prompt = (
-            "【参赛者问题】\\n"
-            f"{question.strip()}\\n\\n"
-            "【知识库上下文（全量注入）】\\n"
-            f"{knowledge_context}\\n\\n"
-            "请输出 JSON，格式："
-            '{"action":"ANSWER|PENDING|IGNORE","content":"...","confidence":"high|medium|low"}'
+            "【知识库内容】\n"
+            f"{knowledge_context}\n\n"
+            "【参赛者消息】\n"
+            f"{question.strip()}"
         )
 
         try:

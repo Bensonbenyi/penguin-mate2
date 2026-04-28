@@ -40,10 +40,22 @@ const props = defineProps({
   currentUserId: {
     type: String,
     required: true
+  },
+  pendingItems: {
+    type: Array,
+    default: () => []
+  },
+  showPendingPanel: {
+    type: Boolean,
+    default: false
+  },
+  selectedPendingId: {
+    type: String,
+    default: null
   }
 })
 
-const emit = defineEmits(['back', 'send', 'open-private', 'open-knowledge-editor'])
+const emit = defineEmits(['back', 'send', 'open-private', 'open-knowledge-editor', 'answer-pending'])
 const messageContainerRef = ref(null)
 
 watch(
@@ -81,6 +93,36 @@ watch(
         </button>
       </div>
     </header>
+
+    <div
+      v-if="props.showPendingPanel && props.pendingItems.length"
+      class="border-b border-amber-200 bg-amber-50 px-3 py-2"
+    >
+      <div class="mb-1 flex items-center justify-between">
+        <p class="text-xs font-semibold text-amber-900">待确认问题</p>
+        <span class="text-[11px] text-amber-700">{{ props.pendingItems.length }} 条</span>
+      </div>
+      <div class="flex gap-2 overflow-x-auto pb-1">
+        <article
+          v-for="item in props.pendingItems"
+          :key="item.id"
+          class="w-64 shrink-0 rounded-lg border bg-white p-2 shadow-sm"
+          :class="item.id === props.selectedPendingId ? 'border-amber-500' : 'border-amber-200'"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <p class="truncate text-xs font-semibold text-slate-800">{{ item.username }}</p>
+            <span class="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-800">待确认</span>
+          </div>
+          <p class="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-600">{{ item.question }}</p>
+          <button
+            class="mt-2 w-full rounded-md bg-slate-900 px-2 py-1.5 text-xs font-medium text-white transition hover:bg-slate-700"
+            @click="emit('answer-pending', item.id)"
+          >
+            回答这条
+          </button>
+        </article>
+      </div>
+    </div>
 
     <div ref="messageContainerRef" class="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3">
       <MessageBubble

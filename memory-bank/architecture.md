@@ -1,97 +1,130 @@
-## 架构说明（截至 2026-04-28，TXT 知识库 + LLM 直判版）
+## 架构说明（截至 2026-04-28，Demo 闭环稳定版）
 
-本文描述当前已落地代码结构与职责。核心设计：移除所有向量数据库与 Embedding 依赖，改为单一本地 TXT 文件持久化知识库，群聊决策时将全量文本直接注入 LLM prompt，由模型自主判断。
+本文描述当前已落地代码结构与职责。核心设计：使用本地 TXT 知识库 + LLM 直判群聊消息，在 Demo 中突出“群聊噪声识别、知识库可信回答、不确定问题升级主办方、主办方确认后群内回填”的 AI 原生闭环。
 
 ### 一、当前整体数据流
+
 1. 前端启动调用 `GET /api/init`，加载群聊、私信、pending 快照。
 2. 群聊消息发送调用 `POST /api/chat/group`：
-   - 前端先插入"用户消息 + 小Q thinking 占位"；
+   - 前端插入“用户消息 + 小Q thinking 占位”；
    - 后端读取 `data/knowledge_base.txt` 全量文本；
-   - 将全量文本作为单一 chunk 注入 LLM，由模型直接输出 `ANSWER/PENDING/IGNORE`；
-   - 返回后前端将 thinking 替换为正式回复或移除。
+   - LLM 输出 `ANSWER/PENDING/IGNORE`；
+   - 后端返回 `xiaoq_reply`，并附带 `answer_source` 来源标签。
 3. 群消息分支行为：
-   - LLM 决策 `IGNORE`：`xiaoq_reply=null`，前端移除 thinking；
-   - LLM 决策 `ANSWER`：直接返回模型回答，前端展示小Q正常回复；
-   - LLM 决策 `PENDING`：写入 pending，返回"已通知主办方确认"，前端展示小Q不确定回复；
-   - AI 异常：返回固定文案"暂时无法回答，请稍后再试"。
-4. 管理员私信调用 `POST /api/chat/private/admin`：
-   - 后端识别 `SUPPLEMENT/ANSWER/OTHER` 并返回小Q私信回复；
-   - `SUPPLEMENT`：把文本追加到 TXT 文件尾部；
-   - `ANSWER`：追加到 TXT 文件，命中 pending 时由 LLM 重写答复并发送 `group_notification`。
+   - `IGNORE`：`xiaoq_reply=null`，前端移除 thinking；
+   - `ANSWER`：直接回答，`answer_source=knowledge_base`；
+   - `PENDING`：创建 pending，私信主办方，群内显示“不确定，已升级主办方”，`answer_source=pending_required`；
+   - AI 异常：返回固定兜底文案，`answer_source=ai_unavailable`。
+4. 主办方处理 pending：
+   - 主办方在群聊页看到“待确认问题”列表；
+   - 点击某条 pending 后进入小Q私信回答模式；
+   - 前端随私信发送 `pending_id`；
+   - 后端按 `pending_id` 精确匹配问题，追加知识库，生成用户可读答复；
+   - 群内通知携带 `answer_source=organizer_confirmed`，pending 记录写入 `answered_at/answer/source`。
 5. 知识库查看/编辑：
-   - `GET /api/knowledge` 返回 `{"content": "..."}` 纯文本；
-   - `PUT /api/knowledge` 接受 `{"content": "..."}` 并整体覆写 TXT 文件；
-   - 主办方在群聊界面右上角点击"📝 知识库"按钮，进入知识库编辑页面，可直接修改并点击"更新"保存。
+   - `GET /api/knowledge` 返回 `content/updated_at/version`；
+   - `PUT /api/knowledge` 接受 `content` 和可选 `version`，Demo 阶段展示更新时间，不强制冲突拦截；
+   - 保存成功后前端显示“已保存于 HH:mm”，并提供“返回群聊测试”入口。
 
 ### 二、后端模块职责
 
 #### 1) 应用与配置
+
 - `backend/main.py`
   - FastAPI 入口、路由注册、CORS 配置；
   - `startup`：重置内存态 + 初始化服务容器；
   - `shutdown`：重置服务容器。
 - `backend/core/config.py`
-  - 统一读取/校验环境变量；
+  - 读取/校验环境变量；
   - 关键配置：`KNOWLEDGE_BASE_FILE`、`ZHIPU_API_KEY`、`ZHIPU_MODEL`。
+- `backend/core/security.py`
+  - Demo 级权限校验；
+  - 管理员写接口要求 `X-Demo-Role: admin`。
 
 #### 2) 路由层
+
 - `backend/routers/init.py`
-  - `GET /api/init`，返回群聊、私信、pending 快照。
+  - `GET /api/init` 返回群聊、私信、pending 快照；
+  - message 支持 `answer_source`，pending 支持 `answered_at/answer/source`。
 - `backend/routers/pending.py`
-  - `GET /api/pending`，返回 pending 列表。
+  - `GET /api/pending` 返回 pending 列表，供可视化和调试使用。
 - `backend/routers/chat.py`
-  - `POST /api/chat/group`：写入用户群消息 → 调用 `group_pipeline` → 路由结果。
-  - `POST /api/chat/private/admin`：文本/文件补充入库、pending 闭环通知。
+  - `POST /api/chat/group`：写入用户群消息，调用 `group_pipeline`，返回带来源标签的小Q回复；
+  - `POST /api/chat/private/admin`：需要 admin demo role，支持文本/文件补充、按 `pending_id` 回答待确认问题。
 - `backend/routers/knowledge.py`
-  - `GET /api/knowledge`：返回 `{"content": "..."}` 纯文本；
-  - `PUT /api/knowledge`：接受 `{"content": "..."}` 整体覆写 TXT 文件，返回新内容。
+  - `GET /api/knowledge`：返回知识库文本、更新时间和版本；
+  - `PUT /api/knowledge`：需要 admin demo role，整体覆写 TXT 文件并返回新元数据。
 
 #### 3) 运行时状态
+
 - `backend/state/memory.py`
   - 内存态：`group_messages` / `private_messages` / `pending_questions`；
-  - 支持：注入欢迎消息、追加群/私信消息、新增/更新 pending。
+  - pending 字段：`id/user_id/username/question/status/created_at/answered_at/answer/source`；
+  - 支持按 id 查询 pending、按 id 标记已答复。
 
 #### 4) 服务层
+
 - `backend/services/knowledge_base.py`
   - 单一 TXT 文件读写；
-  - API：`get_text()` / `set_text(content)` / `is_empty()`。
+  - API：`get_text()` / `set_text(content)` / `is_empty()` / `metadata()`。
 - `backend/services/document_parser.py`
-  - 保留 CSV/XLSX 解析能力，供文件补充扩展使用。
+  - CSV/XLSX 解析，供主办方文件补充使用。
 - `backend/services/intent.py`
   - 管理员私信 `SUPPLEMENT/ANSWER/OTHER` 分类；
-  - Provider：GLM（有 key）或规则降级（无 key）。
+  - 有 key 时用 GLM，无 key 时规则降级。
 - `backend/services/llm.py`
-  - `ZhipuAnswerProvider`：调用 GLM-5.1，全量知识注入，输出 `ANSWER/PENDING/IGNORE`；
-  - 同时提供 `compose_pending_resolution`：把主办方补充改写为针对参赛者原问题的精简答复；
-  - `RagAnswerService`：包装 provider，负责参数清洗与异常转换。
+  - 群聊决策：输出 `ANSWER/PENDING/IGNORE`；
+  - pending 回填：把主办方补充改写为面向参赛者的精简答复。
 - `backend/services/pipeline.py`
-  - 群消息流水线编排：`get_text()` 获取知识库 → 构建 chunk → LLM 决策 → 路由。
+  - 编排群消息：读取知识库、调用 LLM、转换为带 `answer_source` 的回复计划。
 - `backend/services/notifier.py`
-  - 待确认问题私信模板；群内 @用户通知模板。
+  - 待确认问题私信模板；
+  - 主办方确认后的群内 @用户通知模板。
 - `backend/services/runtime.py`
-  - 服务容器初始化/获取/重置；
-  - 初始化 `KnowledgeBase(file_path=settings.knowledge_base_path)`；
-  - 无 preset 导入逻辑（TXT 文件由主办方直接编辑维护）；
+  - 初始化/获取/重置服务容器；
   - 外部 key 缺失时，群聊决策 provider 进入 unavailable 状态。
 
-### 三、持久化边界
-1. 知识库内容存放在本地 `data/knowledge_base.txt`，服务重启后内容保留。
-2. 运行时聊天消息和 pending 队列仅存在内存中，服务重启后清空。
-3. 无 ChromaDB、SQLite 或 Embedding 依赖。
+### 三、前端模块职责
 
-### 四、验证与测试资产
-- 后端自动化测试：
-  - `test_phase2_document_parser.py`
-  - `test_phase3_pipeline.py`
-  - `test_phase3_chat_route.py`
-  - `test_phase4_private_intent.py`
-  - `test_phase4_admin_private_route.py`
-  - `test_phase6_knowledge_route.py`
-- 建议验证命令：
-  - `python -m unittest tests.test_phase2_document_parser tests.test_phase3_pipeline tests.test_phase3_chat_route tests.test_phase4_private_intent tests.test_phase4_admin_private_route tests.test_phase6_knowledge_route`
-  - `python -m py_compile main.py core/config.py routers/chat.py routers/knowledge.py services/knowledge_base.py services/llm.py services/pipeline.py services/runtime.py`
+- `frontend/src/api/index.js`
+  - Axios 请求封装；
+  - 统一写入 `X-Demo-Role`；
+  - 管理员私信支持 `pendingId`。
+- `frontend/src/stores/chat.js`
+  - 管理当前身份、会话、消息快照、pending 列表、知识库状态；
+  - 维护 `selectedPending`，确保主办方回答时携带正确 `pending_id`。
+- `frontend/src/components/ChatWindow.vue`
+  - 聊天页；
+  - 主办方群聊视角展示待确认问题列表。
+- `frontend/src/components/MessageBubble.vue`
+  - 展示消息气泡和来源标签。
+- `frontend/src/components/KnowledgeEditor.vue`
+  - 知识库编辑、保存反馈、返回群聊测试入口。
 
-### 五、当前阶段边界
-1. 知识库为单一 TXT 文件，无结构化索引；全文注入 LLM，适合小规模知识场景。
-2. 群聊相关性判断完全依赖 LLM 自主理解，无预设规则或向量预筛选。
-3. 主办方可通过前端编辑器直接维护知识库内容，无需依赖文件上传。
+### 四、接口权限边界
+
+Demo 阶段不做完整登录系统，但后端已设置轻量写权限：
+
+- `POST /api/chat/private/admin`：要求 `X-Demo-Role: admin`；
+- `PUT /api/knowledge`：要求 `X-Demo-Role: admin`；
+- `GET /api/init`、`GET /api/pending`、`GET /api/knowledge`、`POST /api/chat/group` 保持开放，便于 Demo 展示。
+
+### 五、生产化演进
+
+当前实现服务于比赛 Demo，后续生产化建议：
+
+- 数据持久化：将聊天记录、pending、审计记录从内存迁移到数据库。
+- RAG：恢复向量索引、分块检索、引用片段展示和重排，避免长文本全量注入。
+- 鉴权：用真实登录态、角色权限、服务端 session 或 OAuth 替代 `X-Demo-Role`。
+- 审计：记录主办方补充、回答、知识库覆盖历史和回滚点。
+- 多群管理：支持不同赛事群、不同知识库、不同主办方权限范围。
+- 并发控制：知识库 `version` 进入强校验，冲突时要求刷新后重试。
+
+### 六、验证命令
+
+- 后端重点测试：
+  - `python -m unittest tests.test_phase3_pipeline tests.test_phase3_chat_route tests.test_phase4_private_intent tests.test_phase4_admin_private_route tests.test_phase6_knowledge_route`
+- 后端编译检查：
+  - `python -m py_compile main.py core/config.py core/security.py routers/chat.py routers/knowledge.py routers/init.py routers/pending.py services/knowledge_base.py services/pipeline.py state/memory.py`
+- 前端构建：
+  - `npm run build`

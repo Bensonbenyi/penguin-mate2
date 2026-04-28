@@ -24,6 +24,8 @@ const emit = defineEmits(['send'])
 const input = ref('')
 const selectedFile = ref(null)
 const fileInputRef = ref(null)
+const isComposing = ref(false)
+const lastCompositionEndAt = ref(0)
 
 function submit() {
   if (props.disabled) {
@@ -39,6 +41,28 @@ function submit() {
   if (fileInputRef.value) {
     fileInputRef.value.value = ''
   }
+}
+
+function handleEnter(event) {
+  if (
+    isComposing.value ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    Date.now() - lastCompositionEndAt.value < 50
+  ) {
+    return
+  }
+  event.preventDefault()
+  submit()
+}
+
+function handleCompositionStart() {
+  isComposing.value = true
+}
+
+function handleCompositionEnd() {
+  isComposing.value = false
+  lastCompositionEndAt.value = Date.now()
 }
 
 function triggerFileInput() {
@@ -91,7 +115,9 @@ function clearSelectedFile() {
         class="h-10 flex-1 rounded-xl border border-slate-300 px-3 text-sm outline-none focus:border-sky-400 disabled:bg-slate-100"
         :disabled="props.disabled || props.sending"
         :placeholder="props.canUpload ? '输入补充内容（可选）...' : '输入消息...'"
-        @keydown.enter="submit"
+        @compositionstart="handleCompositionStart"
+        @compositionend="handleCompositionEnd"
+        @keydown.enter="handleEnter"
       />
       <button
         class="h-10 rounded-xl bg-sky-500 px-4 text-sm font-semibold text-white disabled:bg-slate-300"

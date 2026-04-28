@@ -19,8 +19,20 @@ const isUncertainXiaoQ = computed(
   () =>
     isXiaoQ.value &&
     !isThinking.value &&
-    (props.message.has_answer === false || props.message.confidence === 'low')
+    (props.message.answer_source === 'pending_required' ||
+      props.message.has_answer === false ||
+      props.message.confidence === 'low')
 )
+
+const sourceLabel = computed(() => {
+  const labels = {
+    knowledge_base: '依据：知识库',
+    pending_required: '不确定，已升级主办方',
+    organizer_confirmed: '主办方已确认',
+    ai_unavailable: 'AI 暂不可用'
+  }
+  return labels[props.message.answer_source] || ''
+})
 
 const bubbleClass = computed(() => {
   if (isSelf.value) {
@@ -51,6 +63,13 @@ const bubbleClass = computed(() => {
         </div>
         <template v-else>{{ message.content }}</template>
       </div>
+      <p
+        v-if="sourceLabel"
+        class="mt-1 text-[11px] font-medium"
+        :class="message.answer_source === 'organizer_confirmed' ? 'text-emerald-700' : 'text-slate-500'"
+      >
+        {{ sourceLabel }}
+      </p>
     </div>
   </div>
 </template>

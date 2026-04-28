@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from datetime import datetime
 
 
 class KnowledgeBaseError(RuntimeError):
@@ -32,3 +33,15 @@ class KnowledgeBase:
 
     def is_empty(self) -> bool:
         return not self.get_text().strip()
+
+    def metadata(self) -> dict[str, str | int | None]:
+        if not self._file_path.exists():
+            return {"updated_at": None, "version": 0}
+        try:
+            stat = self._file_path.stat()
+        except OSError as exc:
+            raise KnowledgeBaseError("failed to read knowledge base metadata") from exc
+        return {
+            "updated_at": datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds"),
+            "version": stat.st_mtime_ns,
+        }

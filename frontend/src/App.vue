@@ -44,7 +44,7 @@ function handleSwitchHomeTab(tab) {
 </script>
 
 <template>
-  <main class="flex h-[800px] w-[390px] flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
+  <main class="flex h-[min(800px,calc(100vh-32px))] w-[min(390px,calc(100vw-32px))] flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
     <div class="border-b border-slate-200 bg-white p-3">
       <UserSwitcher :model-value="chatStore.currentUser" @update:model-value="handleSwitchUser" />
     </div>
@@ -71,8 +71,11 @@ function handleSwitchHomeTab(tab) {
         :content="chatStore.knowledgeContent"
         :saving="chatStore.knowledgeSaving"
         :error="chatStore.knowledgeSaveError"
+        :save-success="chatStore.knowledgeSaveSuccess"
+        :updated-at="chatStore.knowledgeUpdatedAtLabel"
         @close="chatStore.closeKnowledgeEditor"
         @save="chatStore.saveKnowledgeText"
+        @return-group="chatStore.returnToGroupTest"
       />
       <div v-else-if="chatStore.currentView === 'sessions'" class="flex h-full min-h-0 flex-col bg-slate-50">
         <div class="min-h-0 flex-1 p-3">
@@ -88,6 +91,7 @@ function handleSwitchHomeTab(tab) {
             :content="chatStore.knowledgeContent"
             :loading="chatStore.knowledgeLoading"
             :error="chatStore.knowledgeError"
+            :updated-at="chatStore.knowledgeUpdatedAtLabel"
           />
         </div>
         <footer class="grid grid-cols-2 gap-2 border-t border-slate-200 bg-white p-3">
@@ -127,10 +131,14 @@ function handleSwitchHomeTab(tab) {
         :show-knowledge-editor-shortcut="chatStore.currentUser === 'admin' && chatStore.currentSession === 'group'"
         :hint="chatStore.sessionPermissionHint"
         :current-user-id="chatStore.activeUser.userId"
+        :pending-items="chatStore.pendingForAdmin"
+        :show-pending-panel="chatStore.currentUser === 'admin' && chatStore.currentSession === 'group'"
+        :selected-pending-id="chatStore.selectedPending?.id"
         @back="chatStore.backToSessions"
         @send="handleSend"
         @open-private="handleOpenPrivate"
         @open-knowledge-editor="handleOpenKnowledgeEditor"
+        @answer-pending="chatStore.answerPending"
       />
     </section>
   </main>

@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, field_validator
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
+from core.security import require_demo_admin
 from services.intent import IntentClassificationError
 from services.knowledge_base import KnowledgeBaseError
 from services.llm import LLMServiceError
@@ -44,12 +45,14 @@ class ChatMessage(BaseModel):
     content: str
     timestamp: str
     type: str
+    answer_source: Optional[str] = None
 
 
 class XiaoQReply(ChatMessage):
     confidence: Literal["high", "medium", "low"]
     has_answer: bool
     pending_id: Optional[str] = None
+    answer_source: Optional[str] = None
 
 
 class GroupChatResponse(BaseModel):
@@ -110,13 +113,18 @@ def chat_group(payload: GroupChatRequest) -> dict:
         pending_id = pending["id"]
         memory_state.append_xiaoq_private_message(
             target_user_id="admin_001",
-            content=build_pending_notify_to_admin(username=payload.username, question=payload.content),
+            content=build_pending_notify_to_admin(
+                username=payload.username,
+                question=payload.content,
+                pending_id=pending_id,
+            ),
         )
 
     xiaoq_reply = memory_state.append_xiaoq_group_message(
         content=pipeline_result.xiaoq_reply.content,
         confidence=pipeline_result.xiaoq_reply.confidence,
         has_answer=pipeline_result.xiaoq_reply.has_answer,
+        answer_source=pipeline_result.xiaoq_reply.answer_source,
         pending_id=pending_id,
     )
     logger.info(
@@ -131,7 +139,8 @@ def chat_group(payload: GroupChatRequest) -> dict:
 
 @router.post("/private/admin", response_model=AdminPrivateResponse)
 async def chat_private_admin(request: Request) -> dict:
-    content, upload_file = await _parse_admin_private_request(request)
+    require_demo_admin(request)
+    content, upload_file, pending_id = await _parse_admin_private_request(request)
     if not content and upload_file is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -189,33 +198,49 @@ async def chat_private_admin(request: Request) -> dict:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="answer content cannot be empty",
             )
-        _ingest_supplement_chunks(
-            chunks=[content],
-            filename=None,
-            phase2_services=phase2_services,
-        )
-        latest_pending = memory_state.get_latest_pending_question()
-        if latest_pending is None:
+        target_pending = _resolve_answer_target_pending(pending_id=pending_id)
+        if target_pending is None:
+            _ingest_supplement_chunks(
+                chunks=[content],
+                filename=None,
+                phase2_services=phase2_services,
+            )
             reply_content = "收到！知识库已更新 ✅ 当前没有待确认问题。"
+        elif target_pending.get("status") != "pending":
+            reply_content = f"这条问题已经在 {target_pending.get('answered_at') or '稍早'} 答复过，我没有重复回填。"
         else:
-            memory_state.mark_pending_as_answered(pending_id=latest_pending["id"])
+            knowledge_entry = _build_pending_answer_knowledge_entry(
+                question=target_pending["question"],
+                answer=content,
+            )
+            _ingest_supplement_chunks(
+                chunks=[knowledge_entry],
+                filename=None,
+                phase2_services=phase2_services,
+            )
             user_facing_answer = _generate_user_facing_answer_for_pending(
-                pending_question=latest_pending["question"],
+                pending_question=target_pending["question"],
                 official_update=content,
                 phase2_services=phase2_services,
             )
+            memory_state.mark_pending_as_answered(
+                pending_id=target_pending["id"],
+                answer=user_facing_answer,
+                source="organizer_confirmed",
+            )
             group_notification = memory_state.append_xiaoq_group_notification(
                 content=build_group_answer_notification(
-                    username=latest_pending["username"],
-                    question=latest_pending["question"],
+                    username=target_pending["username"],
+                    question=target_pending["question"],
                     answer=user_facing_answer,
-                )
+                ),
+                answer_source="organizer_confirmed",
             )
             memory_state.append_xiaoq_private_message(
-                target_user_id=latest_pending["user_id"],
-                content=f"关于「{latest_pending['question']}」，主办方已确认：{user_facing_answer}",
+                target_user_id=target_pending["user_id"],
+                content=f"关于「{target_pending['question']}」，主办方已确认：{user_facing_answer}",
             )
-            reply_content = f"收到！知识库已更新 ✅ 我已经去群里通知「{latest_pending['username']}」了～"
+            reply_content = f"收到！知识库已更新 ✅ 我已经去群里通知「{target_pending['username']}」了～"
     else:
         reply_content = "收到～如果您要补充资料或回答待确认问题，直接发我就好。"
 
@@ -239,7 +264,7 @@ async def chat_private_admin(request: Request) -> dict:
     }
 
 
-async def _parse_admin_private_request(request: Request) -> tuple[str, StarletteUploadFile | None]:
+async def _parse_admin_private_request(request: Request) -> tuple[str, StarletteUploadFile | None, str | None]:
     content_type = request.headers.get("content-type", "")
 
     if "application/json" in content_type:
@@ -251,20 +276,34 @@ async def _parse_admin_private_request(request: Request) -> tuple[str, Starlette
         if not isinstance(payload, dict):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid JSON payload")
         content = str(payload.get("content", "")).strip()
-        return content, None
+        pending_id = str(payload.get("pending_id", "")).strip() or None
+        return content, None, pending_id
 
     if "multipart/form-data" in content_type:
         form = await request.form()
         content = str(form.get("content", "")).strip()
+        pending_id = str(form.get("pending_id", "")).strip() or None
         upload = form.get("file")
         if upload is not None and not isinstance(upload, StarletteUploadFile):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid upload file")
-        return content, upload
+        return content, upload, pending_id
 
     raise HTTPException(
         status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
         detail="content type must be application/json or multipart/form-data",
     )
+
+
+def _resolve_answer_target_pending(*, pending_id: str | None) -> dict | None:
+    if pending_id:
+        target_pending = memory_state.get_pending_question(pending_id=pending_id)
+        if target_pending is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="pending question not found",
+            )
+        return target_pending
+    return memory_state.get_latest_pending_question()
 
 
 async def _parse_uploaded_supplement_file(upload_file: StarletteUploadFile) -> tuple[list[str], str]:
@@ -329,6 +368,16 @@ def _ingest_supplement_chunks(*, chunks: list[str], filename: str | None, phase2
             detail="failed to update knowledge base",
         ) from exc
     return len(documents)
+
+
+def _build_pending_answer_knowledge_entry(*, question: str, answer: str) -> str:
+    return "\n".join(
+        [
+            "【主办方确认问答】",
+            f"问题：{question.strip()}",
+            f"回答：{answer.strip()}",
+        ]
+    )
 
 
 def _generate_user_facing_answer_for_pending(

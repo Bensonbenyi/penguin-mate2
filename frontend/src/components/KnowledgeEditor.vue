@@ -13,10 +13,18 @@ const props = defineProps({
   error: {
     type: String,
     default: ''
+  },
+  saveSuccess: {
+    type: String,
+    default: ''
+  },
+  updatedAt: {
+    type: String,
+    default: null
   }
 })
 
-const emit = defineEmits(['close', 'save'])
+const emit = defineEmits(['close', 'save', 'return-group'])
 
 const draft = ref(props.content)
 
@@ -48,6 +56,15 @@ function handleSave() {
 
     <div v-if="props.error" class="bg-rose-50 px-3 py-2 text-xs text-rose-700">
       {{ props.error }}
+    </div>
+    <div
+      v-else-if="props.saveSuccess"
+      class="flex items-center justify-between gap-2 border-b border-emerald-100 bg-emerald-50 px-3 py-2 text-xs text-emerald-700"
+    >
+      <span>{{ props.saveSuccess }}</span>
+      <button class="rounded-md border border-emerald-200 px-2 py-1 font-medium hover:bg-emerald-100" @click="emit('return-group')">
+        返回群聊测试
+      </button>
     </div>
 
     <div class="min-h-0 flex-1 p-3">

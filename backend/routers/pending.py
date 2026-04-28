@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 from pydantic import BaseModel
+from typing import Optional
 
 from state.memory import memory_state
 
@@ -13,6 +14,9 @@ class PendingItem(BaseModel):
     question: str
     created_at: str
     status: str
+    answered_at: Optional[str] = None
+    answer: Optional[str] = None
+    source: Optional[str] = None
 
 
 class PendingResponse(BaseModel):

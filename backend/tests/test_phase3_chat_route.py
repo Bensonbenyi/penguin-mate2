@@ -44,6 +44,7 @@ class ChatGroupPhase3RouteTests(unittest.TestCase):
                 confidence="low",
                 has_answer=False,
                 pending_required=True,
+                answer_source="pending_required",
                 raw_confidence=0.0,
             ),
         )
@@ -56,6 +57,7 @@ class ChatGroupPhase3RouteTests(unittest.TestCase):
         self.assertIsNotNone(response["xiaoq_reply"])
         self.assertFalse(response["xiaoq_reply"]["has_answer"])
         self.assertEqual(response["xiaoq_reply"]["confidence"], "low")
+        self.assertEqual(response["xiaoq_reply"]["answer_source"], "pending_required")
         self.assertIn("pending_id", response["xiaoq_reply"])
         self.assertEqual(len(memory_state.list_pending()), 1)
 

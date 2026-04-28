@@ -17,6 +17,7 @@ class XiaoQReplyPlan:
     confidence: str
     has_answer: bool
     pending_required: bool
+    answer_source: str = "knowledge_base"
     raw_confidence: float | None = None
 
 
@@ -51,6 +52,7 @@ class GroupMessagePipeline:
                     confidence="low",
                     has_answer=False,
                     pending_required=False,
+                    answer_source="ai_unavailable",
                     raw_confidence=0.0,
                 ),
             )
@@ -66,6 +68,7 @@ class GroupMessagePipeline:
                     confidence="low",
                     has_answer=False,
                     pending_required=True,
+                    answer_source="pending_required",
                     raw_confidence=0.0,
                 ),
             )
@@ -78,6 +81,7 @@ class GroupMessagePipeline:
                 confidence=confidence,
                 has_answer=True,
                 pending_required=False,
+                answer_source="knowledge_base",
                 raw_confidence=_confidence_to_score(confidence),
             ),
         )

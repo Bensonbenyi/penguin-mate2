@@ -1,7 +1,14 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
-import { fetchInitData, fetchKnowledgeBase, sendAdminPrivateMessage, sendGroupMessage, updateKnowledgeBase } from '../api'
+import {
+  fetchInitData,
+  fetchKnowledgeBase,
+  sendAdminPrivateMessage,
+  sendGroupMessage,
+  setDemoRole,
+  updateKnowledgeBase
+} from '../api'
 
 const USER_MAP = {
   user: { userId: 'user_001', username: '参赛者', roleLabel: '👤 参赛者' },
@@ -106,8 +113,11 @@ export const useChatStore = defineStore('chat', () => {
   const knowledgeLoading = ref(false)
   const knowledgeError = ref('')
   const knowledgeContent = ref('')
+  const knowledgeUpdatedAt = ref(null)
+  const knowledgeVersion = ref(0)
   const knowledgeSaving = ref(false)
   const knowledgeSaveError = ref('')
+  const knowledgeSaveSuccess = ref('')
 
   const currentUser = ref('user')
   const currentView = ref('sessions')
@@ -118,6 +128,7 @@ export const useChatStore = defineStore('chat', () => {
   const privateMessages = ref(defaultPrivateMessages())
   const pending = ref([])
   const knowledgeItems = ref([])
+  const selectedPendingId = ref(null)
 
   const sessionActivity = ref({
     group: 0,
@@ -156,11 +167,27 @@ export const useChatStore = defineStore('chat', () => {
 
   const canUploadCurrentSession = computed(() => currentSession.value === 'private' && currentUser.value === 'admin')
 
+  const pendingForAdmin = computed(() => pending.value.filter((item) => item.status === 'pending'))
+
+  const selectedPending = computed(() => {
+    if (!selectedPendingId.value) {
+      return null
+    }
+    return pending.value.find((item) => item.id === selectedPendingId.value) || null
+  })
+
+  const knowledgeUpdatedAtLabel = computed(() =>
+    knowledgeUpdatedAt.value ? formatKnowledgeTime(knowledgeUpdatedAt.value) : ''
+  )
+
   const sessionPermissionHint = computed(() => {
     if (currentSession.value === 'group') {
       return '群聊支持参赛者/主办方发言，小Q 会自动判断是否回复。'
     }
     if (currentUser.value === 'admin') {
+      if (selectedPending.value) {
+        return `正在回答「${selectedPending.value.username}」的问题：${selectedPending.value.question}`
+      }
       return '主办方可在此私信小Q，支持文本补充和 CSV/XLSX 上传。'
     }
     return '参赛者在小Q私信页仅可查看通知，不能发送消息。'
@@ -238,6 +265,8 @@ export const useChatStore = defineStore('chat', () => {
 
   function applyKnowledgeSnapshot(data) {
     knowledgeContent.value = typeof data?.content === 'string' ? data.content : ''
+    knowledgeUpdatedAt.value = typeof data?.updated_at === 'string' ? data.updated_at : null
+    knowledgeVersion.value = Number.isInteger(data?.version) ? data.version : 0
   }
 
   async function syncSnapshotSilently() {
@@ -292,6 +321,7 @@ export const useChatStore = defineStore('chat', () => {
     }
     loading.value = true
     clearError()
+    setDemoRole(currentUser.value)
     try {
       const data = await fetchInitData()
       applySnapshot(data)
@@ -310,6 +340,8 @@ export const useChatStore = defineStore('chat', () => {
       return
     }
     currentUser.value = nextUser
+    setDemoRole(nextUser)
+    selectedPendingId.value = null
     clearError()
   }
 
@@ -336,6 +368,14 @@ export const useChatStore = defineStore('chat', () => {
     clearError()
   }
 
+  function answerPending(itemId) {
+    if (currentUser.value !== 'admin') {
+      return
+    }
+    selectedPendingId.value = itemId
+    openPrivateSession()
+  }
+
   function backToSessions() {
     currentView.value = 'sessions'
     clearError()
@@ -351,13 +391,23 @@ export const useChatStore = defineStore('chat', () => {
     knowledgeSaveError.value = ''
   }
 
+  function returnToGroupTest() {
+    currentSession.value = 'group'
+    currentView.value = 'chat'
+    knowledgeSaveError.value = ''
+  }
+
   async function saveKnowledgeText(text) {
     if (knowledgeSaving.value) return
     knowledgeSaving.value = true
     knowledgeSaveError.value = ''
+    knowledgeSaveSuccess.value = ''
+    setDemoRole(currentUser.value)
     try {
-      const data = await updateKnowledgeBase(text)
+      const data = await updateKnowledgeBase(text, knowledgeVersion.value)
       knowledgeContent.value = typeof data?.content === 'string' ? data.content : text
+      applyKnowledgeSnapshot(data)
+      knowledgeSaveSuccess.value = `已保存于 ${formatKnowledgeTime(knowledgeUpdatedAt.value)}`
     } catch (_error) {
       knowledgeSaveError.value = '保存失败，请稍后重试。'
     } finally {
@@ -390,6 +440,7 @@ export const useChatStore = defineStore('chat', () => {
     bumpSessionActivity('group')
 
     try {
+      setDemoRole(action.userKey)
       const result = await sendGroupMessage({
         user_id: sender.userId,
         username: sender.username,
@@ -437,9 +488,11 @@ export const useChatStore = defineStore('chat', () => {
     appendPrivateMessage(adminThreadId, createThinkingMessage(thinkingId))
 
     try {
+      setDemoRole('admin')
       const result = await sendAdminPrivateMessage({
         content: action.content,
-        file: action.file
+        file: action.file,
+        pendingId: action.pendingId || null
       })
 
       const xiaoqReply = {
@@ -458,6 +511,9 @@ export const useChatStore = defineStore('chat', () => {
       }
 
       await Promise.all([syncSnapshotSilently(), syncKnowledgeBaseSilently()])
+      if (action.pendingId) {
+        selectedPendingId.value = null
+      }
       clearError()
     } catch (error) {
       removeMessage(privateMessages.value[adminThreadId], thinkingId)
@@ -504,7 +560,8 @@ export const useChatStore = defineStore('chat', () => {
       {
         kind: 'admin_private',
         content,
-        file
+        file,
+        pendingId: selectedPending.value?.id || null
       },
       true
     )
@@ -543,14 +600,20 @@ export const useChatStore = defineStore('chat', () => {
     knowledgeLoading,
     knowledgeError,
     knowledgeContent,
+    knowledgeUpdatedAt,
+    knowledgeUpdatedAtLabel,
+    knowledgeVersion,
     knowledgeSaving,
     knowledgeSaveError,
+    knowledgeSaveSuccess,
     sessionHomeTab,
     activeUser,
     currentConversationName,
     currentMessages,
     canSendCurrentSession,
     canUploadCurrentSession,
+    pendingForAdmin,
+    selectedPending,
     sessionPermissionHint,
     sessions,
     canRetry,
@@ -558,12 +621,25 @@ export const useChatStore = defineStore('chat', () => {
     switchUser,
     openSession,
     openPrivateSession,
+    answerPending,
     setSessionHomeTab,
     backToSessions,
     openKnowledgeEditor,
     closeKnowledgeEditor,
+    returnToGroupTest,
     saveKnowledgeText,
     sendCurrentMessage,
     retryLastAction
   }
 })
+
+function formatKnowledgeTime(value) {
+  if (!value) {
+    return hhmmNow()
+  }
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) {
+    return value.slice(11, 16) || hhmmNow()
+  }
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+}

@@ -92,6 +92,7 @@ class MemoryState:
         content: str,
         confidence: str,
         has_answer: bool,
+        answer_source: str,
         pending_id: str | None = None,
     ) -> dict[str, Any]:
         message: dict[str, Any] = {
@@ -103,6 +104,7 @@ class MemoryState:
             "type": "xiaoq",
             "confidence": confidence,
             "has_answer": has_answer,
+            "answer_source": answer_source,
         }
         if pending_id:
             message["pending_id"] = pending_id
@@ -111,7 +113,7 @@ class MemoryState:
             self.group_messages.append(message)
         return deepcopy(message)
 
-    def append_xiaoq_group_notification(self, *, content: str) -> dict[str, Any]:
+    def append_xiaoq_group_notification(self, *, content: str, answer_source: str | None = None) -> dict[str, Any]:
         message: dict[str, Any] = {
             "id": str(uuid4()),
             "username": "小Q",
@@ -120,6 +122,8 @@ class MemoryState:
             "timestamp": _now_hhmm(),
             "type": "xiaoq",
         }
+        if answer_source:
+            message["answer_source"] = answer_source
         with self._lock:
             self.group_messages.append(message)
         return deepcopy(message)
@@ -132,6 +136,9 @@ class MemoryState:
             "question": question,
             "created_at": _now_hhmm(),
             "status": "pending",
+            "answered_at": None,
+            "answer": None,
+            "source": None,
         }
         with self._lock:
             self.pending_questions.append(pending)
@@ -144,12 +151,28 @@ class MemoryState:
                     return deepcopy(item)
         return None
 
-    def mark_pending_as_answered(self, *, pending_id: str) -> dict[str, Any] | None:
+    def get_pending_question(self, *, pending_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            for item in self.pending_questions:
+                if item.get("id") == pending_id:
+                    return deepcopy(item)
+        return None
+
+    def mark_pending_as_answered(
+        self,
+        *,
+        pending_id: str,
+        answer: str,
+        source: str = "organizer_confirmed",
+    ) -> dict[str, Any] | None:
         with self._lock:
             for item in self.pending_questions:
                 if item.get("id") != pending_id:
                     continue
                 item["status"] = "answered"
+                item["answered_at"] = _now_hhmm()
+                item["answer"] = answer
+                item["source"] = source
                 return deepcopy(item)
         return None
 

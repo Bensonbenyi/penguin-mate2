@@ -5,6 +5,10 @@ const api = axios.create({
   timeout: 60000
 })
 
+export function setDemoRole(role) {
+  api.defaults.headers.common['X-Demo-Role'] = role === 'admin' ? 'admin' : 'user'
+}
+
 export async function fetchInitData() {
   const { data } = await api.get('/api/init')
   return data
@@ -15,11 +19,14 @@ export async function sendGroupMessage(payload) {
   return data
 }
 
-export async function sendAdminPrivateMessage({ content = '', file = null }) {
+export async function sendAdminPrivateMessage({ content = '', file = null, pendingId = null }) {
   if (file) {
     const formData = new FormData()
     if (content) {
       formData.append('content', content)
+    }
+    if (pendingId) {
+      formData.append('pending_id', pendingId)
     }
     formData.append('file', file)
     const { data } = await api.post('/api/chat/private/admin', formData, {
@@ -31,7 +38,7 @@ export async function sendAdminPrivateMessage({ content = '', file = null }) {
 
   const { data } = await api.post(
     '/api/chat/private/admin',
-    { content },
+    { content, pending_id: pendingId },
     {
       timeout: 120000
     }
@@ -49,7 +56,9 @@ export async function fetchKnowledgeBase() {
   return data
 }
 
-export async function updateKnowledgeBase(content) {
-  const { data } = await api.put('/api/knowledge', { content })
+export async function updateKnowledgeBase(content, version = null) {
+  const { data } = await api.put('/api/knowledge', { content, version })
   return data
 }
+
+setDemoRole('user')

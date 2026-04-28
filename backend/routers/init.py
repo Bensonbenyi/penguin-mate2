@@ -20,6 +20,7 @@ class Message(BaseModel):
     confidence: Optional[Literal["high", "medium", "low"]] = None
     has_answer: Optional[bool] = None
     pending_id: Optional[str] = None
+    answer_source: Optional[str] = None
 
 
 class PendingItem(BaseModel):
@@ -29,6 +30,9 @@ class PendingItem(BaseModel):
     question: str
     created_at: str
     status: str
+    answered_at: Optional[str] = None
+    answer: Optional[str] = None
+    source: Optional[str] = None
 
 
 class InitResponse(BaseModel):

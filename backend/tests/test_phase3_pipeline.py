@@ -6,20 +6,12 @@ from services.llm import GroupReplyDecision, LLMServiceError
 from services.pipeline import GroupMessagePipeline
 
 
-class FakeKnowledgeRecord:
-    def __init__(self, document: str) -> None:
-        self.document = document
-
-
 class FakeKnowledgeBase:
-    def __init__(self, documents: list[str]) -> None:
-        self._records = [FakeKnowledgeRecord(document) for document in documents]
+    def __init__(self, text: str = "") -> None:
+        self._text = text
 
-    def count(self) -> int:
-        return len(self._records)
-
-    def list_records(self, *, limit: int = 200) -> list[FakeKnowledgeRecord]:
-        return self._records[:limit]
+    def get_text(self) -> str:
+        return self._text
 
 
 class StaticAnswerService:
@@ -38,19 +30,18 @@ class ErrorAnswerService:
 class GroupPipelinePhase3Tests(unittest.TestCase):
     def test_llm_ignore_is_ignored(self) -> None:
         pipeline = GroupMessagePipeline(
-            knowledge_base=FakeKnowledgeBase(["作品提交截止时间: 2026-05-20 23:59"]),
+            knowledge_base=FakeKnowledgeBase("作品提交截止时间: 2026-05-20 23:59"),
             answer_service=StaticAnswerService(
                 GroupReplyDecision(action="IGNORE", content="", confidence="low")
             ),
         )
-
         result = pipeline.process(message="谢谢小Q")
         self.assertEqual(result.route, "IGNORE_LLM")
         self.assertIsNone(result.xiaoq_reply)
 
     def test_llm_pending_routes_to_pending(self) -> None:
         pipeline = GroupMessagePipeline(
-            knowledge_base=FakeKnowledgeBase(["作品提交截止时间: 2026-05-20 23:59"]),
+            knowledge_base=FakeKnowledgeBase("作品提交截止时间: 2026-05-20 23:59"),
             answer_service=StaticAnswerService(
                 GroupReplyDecision(
                     action="PENDING",
@@ -59,7 +50,6 @@ class GroupPipelinePhase3Tests(unittest.TestCase):
                 )
             ),
         )
-
         result = pipeline.process(message="奖品是什么")
         self.assertEqual(result.route, "TO_PENDING_LLM")
         self.assertIsNotNone(result.xiaoq_reply)
@@ -70,12 +60,11 @@ class GroupPipelinePhase3Tests(unittest.TestCase):
 
     def test_llm_answer_high_confidence_direct_reply(self) -> None:
         pipeline = GroupMessagePipeline(
-            knowledge_base=FakeKnowledgeBase(["作品提交截止时间: 2026-05-20 23:59"]),
+            knowledge_base=FakeKnowledgeBase("作品提交截止时间: 2026-05-20 23:59"),
             answer_service=StaticAnswerService(
                 GroupReplyDecision(action="ANSWER", content="根据现有资料，截止时间是5月20日", confidence="high")
             ),
         )
-
         result = pipeline.process(message="提交截止时间是什么时候？")
         self.assertEqual(result.route, "ANSWER_HIGH")
         assert result.xiaoq_reply is not None
@@ -85,12 +74,11 @@ class GroupPipelinePhase3Tests(unittest.TestCase):
 
     def test_llm_answer_medium_confidence_direct_reply(self) -> None:
         pipeline = GroupMessagePipeline(
-            knowledge_base=FakeKnowledgeBase(["报名需在官网提交"]),
+            knowledge_base=FakeKnowledgeBase("报名需在官网提交"),
             answer_service=StaticAnswerService(
                 GroupReplyDecision(action="ANSWER", content="根据现有资料，报名需要在官网提交", confidence="medium")
             ),
         )
-
         result = pipeline.process(message="怎么报名？")
         self.assertEqual(result.route, "ANSWER_MEDIUM")
         assert result.xiaoq_reply is not None
@@ -99,12 +87,11 @@ class GroupPipelinePhase3Tests(unittest.TestCase):
 
     def test_llm_answer_low_confidence_still_replies(self) -> None:
         pipeline = GroupMessagePipeline(
-            knowledge_base=FakeKnowledgeBase(["奖项信息待补充"]),
+            knowledge_base=FakeKnowledgeBase("奖项信息待补充"),
             answer_service=StaticAnswerService(
                 GroupReplyDecision(action="ANSWER", content="可能有奖金", confidence="low")
             ),
         )
-
         result = pipeline.process(message="奖品是什么？")
         self.assertEqual(result.route, "ANSWER_LOW")
         assert result.xiaoq_reply is not None
@@ -114,13 +101,23 @@ class GroupPipelinePhase3Tests(unittest.TestCase):
 
     def test_ai_unavailable_when_decision_generation_fails(self) -> None:
         pipeline = GroupMessagePipeline(
-            knowledge_base=FakeKnowledgeBase(["作品提交截止时间: 2026-05-20 23:59"]),
+            knowledge_base=FakeKnowledgeBase("作品提交截止时间: 2026-05-20 23:59"),
             answer_service=ErrorAnswerService(),
         )
         result = pipeline.process(message="请问规则")
         self.assertEqual(result.route, "AI_UNAVAILABLE")
         assert result.xiaoq_reply is not None
         self.assertEqual(result.xiaoq_reply.content, "暂时无法回答，请稍后再试")
+
+    def test_empty_knowledge_base_passes_empty_chunks(self) -> None:
+        pipeline = GroupMessagePipeline(
+            knowledge_base=FakeKnowledgeBase(""),
+            answer_service=StaticAnswerService(
+                GroupReplyDecision(action="IGNORE", content="", confidence="low")
+            ),
+        )
+        result = pipeline.process(message="你好")
+        self.assertEqual(result.route, "IGNORE_LLM")
 
 
 if __name__ == "__main__":

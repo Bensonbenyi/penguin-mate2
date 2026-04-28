@@ -20,28 +20,18 @@ except ModuleNotFoundError:
 
 class FakeKnowledgeBase:
     def __init__(self) -> None:
-        self.add_record_calls: list[dict] = []
-        self.documents: list[str] = []
+        self._text: str = ""
+        self.set_text_calls: list[str] = []
 
-    def add_records(self, *, ids: list[str], documents: list[str], metadatas: list[dict]) -> None:
-        self.documents.extend(documents)
-        self.add_record_calls.append(
-            {
-                "ids": ids,
-                "documents": documents,
-                "metadatas": metadatas,
-            }
-        )
+    def get_text(self) -> str:
+        return self._text
 
-    def count(self) -> int:
-        return len(self.documents)
+    def set_text(self, content: str) -> None:
+        self._text = content
+        self.set_text_calls.append(content)
 
-    def list_records(self, *, limit: int = 200) -> list:
-        class _Record:
-            def __init__(self, document: str) -> None:
-                self.document = document
-
-        return [_Record(document) for document in self.documents[:limit]]
+    def is_empty(self) -> bool:
+        return not self._text.strip()
 
 
 class FakeRagAnswerService:
@@ -88,8 +78,8 @@ class AdminPrivateRoutePhase4Tests(unittest.TestCase):
 
         self.assertEqual(data["group_notification"], None)
         self.assertIn("知识库已更新", data["xiaoq_reply"]["content"])
-        self.assertEqual(len(self.fake_services.knowledge_base.add_record_calls), 1)
-        self.assertEqual(len(self.fake_services.knowledge_base.add_record_calls[0]["documents"]), 1)
+        self.assertEqual(len(self.fake_services.knowledge_base.set_text_calls), 1)
+        self.assertIn("报名截止时间是5月1日23:59", self.fake_services.knowledge_base.set_text_calls[0])
 
         snapshot = memory_state.snapshot()
         self.assertEqual(len(snapshot["private_messages"]["admin_001"]), 2)

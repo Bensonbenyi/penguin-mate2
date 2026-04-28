@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import unittest
-from types import SimpleNamespace
 from unittest.mock import patch
 
 try:
@@ -16,28 +15,14 @@ except ModuleNotFoundError:
 
 
 class FakeKnowledgeBase:
-    def list_records(self, *, limit: int = 200) -> list[SimpleNamespace]:
-        _ = limit
-        return [
-            SimpleNamespace(
-                id="supplement_1",
-                document="奖项设置: 一等奖 10000 元",
-                metadata={
-                    "source": "supplement",
-                    "filename": "bonus.csv",
-                    "uploaded_at": "2026-04-27T12:00:00+00:00",
-                },
-            ),
-            SimpleNamespace(
-                id="preset_0",
-                document="截止时间: 5月20日 23:59",
-                metadata={
-                    "source": "preset",
-                    "filename": "contest_info.csv",
-                    "uploaded_at": "2026-04-27T10:00:00+00:00",
-                },
-            ),
-        ]
+    def get_text(self) -> str:
+        return "奖项设置: 一等奖 10000 元\n截止时间: 5月20日 23:59"
+
+    def set_text(self, content: str) -> None:
+        self._last_set = content
+
+    def is_empty(self) -> bool:
+        return False
 
 
 class FakeServices:
@@ -54,20 +39,30 @@ class KnowledgeRoutePhase6Tests(unittest.TestCase):
         app = FastAPI()
         app.include_router(knowledge_router)
         self.client = TestClient(app)
-        self.patcher = patch("routers.knowledge.get_phase2_services", return_value=FakeServices())
+        self.fake_services = FakeServices()
+        self.patcher = patch("routers.knowledge.get_phase2_services", return_value=self.fake_services)
         self.patcher.start()
 
     def tearDown(self) -> None:
         self.patcher.stop()
 
-    def test_list_knowledge_returns_items(self) -> None:
+    def test_get_knowledge_returns_content_string(self) -> None:
         response = self.client.get("/api/knowledge")
         self.assertEqual(response.status_code, 200)
         payload = response.json()
-        self.assertIn("items", payload)
-        self.assertEqual(len(payload["items"]), 2)
-        self.assertEqual(payload["items"][0]["source"], "supplement")
-        self.assertIn("奖项设置", payload["items"][0]["document"])
+        self.assertIn("content", payload)
+        self.assertIsInstance(payload["content"], str)
+        self.assertIn("奖项设置", payload["content"])
+
+    def test_put_knowledge_updates_content(self) -> None:
+        response = self.client.put(
+            "/api/knowledge",
+            json={"content": "新的知识库内容"},
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertIn("content", payload)
+        self.assertEqual(payload["content"], "新的知识库内容")
 
 
 if __name__ == "__main__":

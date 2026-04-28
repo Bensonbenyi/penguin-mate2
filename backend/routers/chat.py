@@ -28,6 +28,7 @@ class GroupChatRequest(BaseModel):
     user_id: str
     username: str
     content: str
+    only_mention_mode: bool = False
 
     @field_validator("user_id", "username", "content")
     @classmethod
@@ -98,6 +99,10 @@ def chat_group(payload: GroupChatRequest) -> dict:
         avatar=_resolve_avatar(payload.user_id, payload.username),
         content=payload.content,
     )
+
+    if payload.only_mention_mode and not force_response:
+        logger.info("Message ignored before pipeline because only_mention_mode is enabled.")
+        return {"user_message": user_message, "xiaoq_reply": None}
 
     try:
         phase2_services = get_phase2_services()

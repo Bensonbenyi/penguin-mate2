@@ -56,6 +56,10 @@ function createLocalId(prefix) {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
 }
 
+function messageMentionsXiaoq(content) {
+  return /@\s*小\s*q(?=$|\s|[，,。！？!?]|[^\x00-\x7F])/i.test(content)
+}
+
 function createThinkingMessage(id) {
   return {
     id,
@@ -131,6 +135,7 @@ export const useChatStore = defineStore('chat', () => {
   const knowledgeItems = ref([])
   const selectedPendingId = ref(null)
   const pendingActionLoadingId = ref(null)
+  const onlyMentionMode = ref(false)
   const groupSendQueue = ref([])
   const groupQueueProcessing = ref(false)
   const groupLocalVersion = ref(0)
@@ -198,6 +203,9 @@ export const useChatStore = defineStore('chat', () => {
     if (currentSession.value === 'group') {
       if (groupQueueSize.value > 0) {
         return `可继续输入，小Q 正按发送顺序处理 ${groupQueueSize.value} 条消息。`
+      }
+      if (onlyMentionMode.value) {
+        return '仅@小Q 已开启，未@小Q 的群消息不会触发小Q思考。'
       }
       return '群聊支持参赛者/主办方发言，小Q 会自动判断是否回复。'
     }
@@ -418,6 +426,10 @@ export const useChatStore = defineStore('chat', () => {
     clearError()
   }
 
+  function toggleOnlyMentionMode() {
+    onlyMentionMode.value = !onlyMentionMode.value
+  }
+
   function openKnowledgeEditor() {
     currentView.value = 'knowledge-editor'
     knowledgeSaveError.value = ''
@@ -455,7 +467,8 @@ export const useChatStore = defineStore('chat', () => {
   function enqueueGroupSend(action) {
     const sender = USER_MAP[action.userKey] || USER_MAP.user
     const userDraftId = createLocalId('local_group_user')
-    const thinkingId = createLocalId('local_group_thinking')
+    const shouldShowThinking = !action.onlyMentionMode || messageMentionsXiaoq(action.content)
+    const thinkingId = shouldShowThinking ? createLocalId('local_group_thinking') : null
     const optimisticUserMessage = {
       id: userDraftId,
       user_id: sender.userId,
@@ -469,9 +482,11 @@ export const useChatStore = defineStore('chat', () => {
     groupMessages.value.push(optimisticUserMessage)
     bumpSessionActivity('group')
 
-    const thinkingMessage = createThinkingMessage(thinkingId)
-    groupMessages.value.push(thinkingMessage)
-    bumpSessionActivity('group')
+    if (thinkingId) {
+      const thinkingMessage = createThinkingMessage(thinkingId)
+      groupMessages.value.push(thinkingMessage)
+      bumpSessionActivity('group')
+    }
 
     groupSendQueue.value.push({
       ...action,
@@ -522,14 +537,18 @@ export const useChatStore = defineStore('chat', () => {
       const result = await sendGroupMessage({
         user_id: sender.userId,
         username: sender.username,
-        content: action.content
+        content: action.content,
+        only_mention_mode: Boolean(action.onlyMentionMode)
       })
 
       if (result?.user_message) {
         replaceMessage(groupMessages.value, action.userDraftId, result.user_message)
       }
-      if (result?.xiaoq_reply) {
+      if (result?.xiaoq_reply && action.thinkingId) {
         replaceMessage(groupMessages.value, action.thinkingId, result.xiaoq_reply)
+      } else if (result?.xiaoq_reply) {
+        groupMessages.value.push(result.xiaoq_reply)
+        bumpSessionActivity('group')
       } else {
         removeMessage(groupMessages.value, action.thinkingId)
       }
@@ -542,7 +561,8 @@ export const useChatStore = defineStore('chat', () => {
       const retryAction = {
         kind: 'group',
         userKey: action.userKey,
-        content: action.content
+        content: action.content,
+        onlyMentionMode: action.onlyMentionMode
       }
       setError(buildErrorMessage(error, '群聊发送失败。'), withRetry ? retryAction : null)
     }
@@ -618,7 +638,8 @@ export const useChatStore = defineStore('chat', () => {
       enqueueGroupSend({
         kind: 'group',
         userKey: currentUser.value,
-        content
+        content,
+        onlyMentionMode: onlyMentionMode.value
       })
       return
     }
@@ -680,6 +701,7 @@ export const useChatStore = defineStore('chat', () => {
     pending,
     pendingActionLoadingId,
     groupQueueSize,
+    onlyMentionMode,
     knowledgeItems,
     knowledgeLoading,
     knowledgeError,
@@ -709,6 +731,7 @@ export const useChatStore = defineStore('chat', () => {
     ignorePending,
     setSessionHomeTab,
     backToSessions,
+    toggleOnlyMentionMode,
     openKnowledgeEditor,
     closeKnowledgeEditor,
     returnToGroupTest,

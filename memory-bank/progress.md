@@ -63,3 +63,18 @@
 - 前端新增群聊 FIFO 发送队列：每条消息立即显示用户气泡和对应“小Q思考中”占位，后台按发送顺序逐条调用后端并替换对应占位。
 - 队列完成后再同步后端快照；同步期间若有新消息入队，会保留本地乐观消息，避免快照覆盖用户刚输入的问题。
 - 验证：`npm run build` 通过。
+
+### 2026-04-28 评分说明文档
+
+- 已根据 `standard.md` 的说明文档结构和评分标准，整理作品说明文档。
+- 文档覆盖作品基础信息、用户洞察、产品方案、产品架构/功能图、交互流程、创新差异化、AI 原生能力、AI 技术方案、落地可行性、商业化思考和评分标准对齐说明。
+- 暂不确定的参赛赛道题目、选手姓名、Demo 链接、正式截图和调研样本已留空。
+- 输出文件：`小Q_作品说明文档.docx`。
+
+### 2026-04-28 仅@小Q模式
+
+- 群聊页新增默认关闭的“仅@小Q”开关。
+- 开关开启后，未 @ 小Q 的群消息只进入聊天记录，不触发知识库读取、LLM 思考或小Q回复。
+- 开关开启后，`@小Q` / `@小q` 消息仍会去掉 mention 正文并按原主动 @ 流程处理。
+- 后端 `POST /api/chat/group` 新增 `only_mention_mode` 字段，避免只依赖前端过滤。
+- 验证：`npm run build` 通过；`python -m py_compile routers/chat.py` 通过；补齐当前解释器缺失的 `fastapi` 和 `pydantic-settings` 后，`python -m unittest tests.test_phase3_chat_route tests.test_phase3_pipeline` 通过；Playwright 冒烟确认群聊页开关默认关闭、点击后开启，开启时未 @ 消息请求携带 `only_mention_mode=true` 且不显示小Q思考占位。

@@ -29,6 +29,14 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  onlyMentionMode: {
+    type: Boolean,
+    default: false
+  },
+  showMentionOnlyToggle: {
+    type: Boolean,
+    default: false
+  },
   showSupplementShortcut: {
     type: Boolean,
     default: false
@@ -66,6 +74,7 @@ const props = defineProps({
 const emit = defineEmits([
   'back',
   'send',
+  'toggle-only-mention',
   'open-private',
   'open-knowledge-editor',
   'answer-pending',
@@ -125,6 +134,26 @@ function confirmIgnorePending() {
         </button>
       </div>
     </header>
+
+    <div
+      v-if="props.showMentionOnlyToggle"
+      class="flex items-center justify-between border-b border-slate-200 bg-white px-3 py-2"
+    >
+      <span class="text-xs font-semibold text-slate-700">仅@小Q</span>
+      <button
+        type="button"
+        role="switch"
+        :aria-checked="props.onlyMentionMode"
+        class="relative h-6 w-11 rounded-full transition"
+        :class="props.onlyMentionMode ? 'bg-sky-500' : 'bg-slate-300'"
+        @click="emit('toggle-only-mention')"
+      >
+        <span
+          class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition"
+          :class="props.onlyMentionMode ? 'translate-x-5' : 'translate-x-0'"
+        />
+      </button>
+    </div>
 
     <div
       v-if="props.showPendingPanel && props.pendingItems.length"

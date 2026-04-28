@@ -19,12 +19,14 @@ class FakePipeline:
         self._result = result
         self.last_message: str | None = None
         self.last_force_response: bool | None = None
+        self.process_call_count = 0
 
     @property
     def prefilter_threshold(self) -> float:
         return 0.4
 
     def process(self, *, message: str, force_response: bool = False) -> GroupPipelineResult:
+        self.process_call_count += 1
         self.last_message = message
         self.last_force_response = force_response
         return self._result
@@ -102,6 +104,63 @@ class ChatGroupPhase3RouteTests(unittest.TestCase):
         self.assertTrue(fake_services.group_pipeline.last_force_response)
         self.assertEqual(fake_services.group_pipeline.last_message, "奖项什么时候公布？")
         self.assertEqual(memory_state.list_pending()[0]["question"], "奖项什么时候公布？")
+
+    def test_only_mention_mode_ignores_non_mention_before_pipeline(self) -> None:
+        pipeline_result = GroupPipelineResult(
+            route="ANSWER_HIGH",
+            xiaoq_reply=XiaoQReplyPlan(
+                content="根据现有资料，截止时间是5月20日。",
+                confidence="high",
+                has_answer=True,
+                pending_required=False,
+                answer_source="knowledge_base",
+                raw_confidence=0.9,
+            ),
+        )
+        fake_services = FakeServices(pipeline_result)
+
+        with patch("routers.chat.get_phase2_services", return_value=fake_services):
+            response = chat_group(
+                GroupChatRequest(
+                    user_id="user_001",
+                    username="参赛者",
+                    content="作品提交截止时间是什么时候？",
+                    only_mention_mode=True,
+                )
+            )
+
+        self.assertIsNone(response["xiaoq_reply"])
+        self.assertEqual(fake_services.group_pipeline.process_call_count, 0)
+        self.assertEqual(len(memory_state.group_messages), 2)
+
+    def test_only_mention_mode_allows_mention(self) -> None:
+        pipeline_result = GroupPipelineResult(
+            route="ANSWER_HIGH",
+            xiaoq_reply=XiaoQReplyPlan(
+                content="根据现有资料，截止时间是5月20日。",
+                confidence="high",
+                has_answer=True,
+                pending_required=False,
+                answer_source="knowledge_base",
+                raw_confidence=0.9,
+            ),
+        )
+        fake_services = FakeServices(pipeline_result)
+
+        with patch("routers.chat.get_phase2_services", return_value=fake_services):
+            response = chat_group(
+                GroupChatRequest(
+                    user_id="user_001",
+                    username="参赛者",
+                    content="@小Q 作品提交截止时间是什么时候？",
+                    only_mention_mode=True,
+                )
+            )
+
+        self.assertIsNotNone(response["xiaoq_reply"])
+        self.assertEqual(fake_services.group_pipeline.process_call_count, 1)
+        self.assertTrue(fake_services.group_pipeline.last_force_response)
+        self.assertEqual(fake_services.group_pipeline.last_message, "作品提交截止时间是什么时候？")
 
 
 if __name__ == "__main__":

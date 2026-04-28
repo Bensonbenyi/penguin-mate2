@@ -39,6 +39,28 @@ class GroupPipelinePhase3Tests(unittest.TestCase):
         self.assertEqual(result.route, "IGNORE_LLM")
         self.assertIsNone(result.xiaoq_reply)
 
+    def test_forced_mention_ignore_routes_to_pending(self) -> None:
+        pipeline = GroupMessagePipeline(
+            knowledge_base=FakeKnowledgeBase("作品提交截止时间: 2026-05-20 23:59"),
+            answer_service=StaticAnswerService(
+                GroupReplyDecision(action="IGNORE", content="", confidence="low")
+            ),
+        )
+        result = pipeline.process(message="谢谢小Q", force_response=True)
+        self.assertEqual(result.route, "TO_PENDING_MENTION_FORCED")
+        assert result.xiaoq_reply is not None
+        self.assertTrue(result.xiaoq_reply.pending_required)
+
+    def test_forced_mention_ai_unavailable_routes_to_pending(self) -> None:
+        pipeline = GroupMessagePipeline(
+            knowledge_base=FakeKnowledgeBase("作品提交截止时间: 2026-05-20 23:59"),
+            answer_service=ErrorAnswerService(),
+        )
+        result = pipeline.process(message="帮我确认一下", force_response=True)
+        self.assertEqual(result.route, "TO_PENDING_MENTION_AI_UNAVAILABLE")
+        assert result.xiaoq_reply is not None
+        self.assertTrue(result.xiaoq_reply.pending_required)
+
     def test_llm_pending_routes_to_pending(self) -> None:
         pipeline = GroupMessagePipeline(
             knowledge_base=FakeKnowledgeBase("作品提交截止时间: 2026-05-20 23:59"),

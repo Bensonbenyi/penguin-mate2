@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Literal
@@ -77,11 +78,20 @@ def _resolve_avatar(user_id: str, username: str) -> str:
     return "user"
 
 
+def _extract_xiaoq_mention(content: str) -> tuple[bool, str]:
+    cleaned = re.sub(r"@\s*小\s*q(?=$|\s|[，,。！？!?]|[^\x00-\x7F])", "", content, flags=re.IGNORECASE).strip()
+    cleaned = cleaned.lstrip("，,。！？!? ").strip()
+    return cleaned != content.strip(), cleaned
+
+
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
 
 @router.post("/group", response_model=GroupChatResponse)
 def chat_group(payload: GroupChatRequest) -> dict:
+    force_response, normalized_question = _extract_xiaoq_mention(payload.content)
+    pipeline_message = normalized_question or payload.content
+
     user_message = memory_state.append_group_message(
         user_id=payload.user_id,
         username=payload.username,
@@ -91,7 +101,10 @@ def chat_group(payload: GroupChatRequest) -> dict:
 
     try:
         phase2_services = get_phase2_services()
-        pipeline_result = phase2_services.group_pipeline.process(message=payload.content)
+        pipeline_result = phase2_services.group_pipeline.process(
+            message=pipeline_message,
+            force_response=force_response,
+        )
     except (RuntimeError, KnowledgeBaseError):
         logger.warning("Direct LLM group pipeline unavailable, skipping xiaoq reply.", exc_info=True)
         return {"user_message": user_message, "xiaoq_reply": None}
@@ -108,14 +121,14 @@ def chat_group(payload: GroupChatRequest) -> dict:
         pending = memory_state.add_pending_question(
             user_id=payload.user_id,
             username=payload.username,
-            question=payload.content,
+            question=pipeline_message,
         )
         pending_id = pending["id"]
         memory_state.append_xiaoq_private_message(
             target_user_id="admin_001",
             content=build_pending_notify_to_admin(
                 username=payload.username,
-                question=payload.content,
+                question=pipeline_message,
                 pending_id=pending_id,
             ),
         )

@@ -37,7 +37,7 @@ class GroupMessagePipeline:
         self._knowledge_base = knowledge_base
         self._answer_service = answer_service
 
-    def process(self, *, message: str) -> GroupPipelineResult:
+    def process(self, *, message: str, force_response: bool = False) -> GroupPipelineResult:
         knowledge_text = self._knowledge_base.get_text()
         knowledge_chunks = [knowledge_text] if knowledge_text.strip() else []
 
@@ -45,6 +45,18 @@ class GroupMessagePipeline:
             decision = self._answer_service.generate(question=message, knowledge_chunks=knowledge_chunks)
         except LLMServiceError:
             logger.warning("Group decision generation failed.", exc_info=True)
+            if force_response:
+                return GroupPipelineResult(
+                    route="TO_PENDING_MENTION_AI_UNAVAILABLE",
+                    xiaoq_reply=XiaoQReplyPlan(
+                        content=DEFAULT_PENDING_REPLY,
+                        confidence="low",
+                        has_answer=False,
+                        pending_required=True,
+                        answer_source="pending_required",
+                        raw_confidence=0.0,
+                    ),
+                )
             return GroupPipelineResult(
                 route="AI_UNAVAILABLE",
                 xiaoq_reply=XiaoQReplyPlan(
@@ -58,6 +70,18 @@ class GroupMessagePipeline:
             )
 
         if decision.action == "IGNORE":
+            if force_response:
+                return GroupPipelineResult(
+                    route="TO_PENDING_MENTION_FORCED",
+                    xiaoq_reply=XiaoQReplyPlan(
+                        content=DEFAULT_PENDING_REPLY,
+                        confidence="low",
+                        has_answer=False,
+                        pending_required=True,
+                        answer_source="pending_required",
+                        raw_confidence=0.0,
+                    ),
+                )
             return GroupPipelineResult(route="IGNORE_LLM", xiaoq_reply=None)
 
         if decision.action == "PENDING":

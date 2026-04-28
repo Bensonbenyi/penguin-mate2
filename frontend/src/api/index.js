@@ -51,6 +51,11 @@ export async function fetchPending() {
   return data
 }
 
+export async function ignorePendingQuestion(pendingId) {
+  const { data } = await api.post(`/api/pending/${pendingId}/ignore`)
+  return data
+}
+
 export async function fetchKnowledgeBase() {
   const { data } = await api.get('/api/knowledge')
   return data

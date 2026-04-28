@@ -4,6 +4,7 @@ import { defineStore } from 'pinia'
 import {
   fetchInitData,
   fetchKnowledgeBase,
+  ignorePendingQuestion,
   sendAdminPrivateMessage,
   sendGroupMessage,
   setDemoRole,
@@ -129,6 +130,10 @@ export const useChatStore = defineStore('chat', () => {
   const pending = ref([])
   const knowledgeItems = ref([])
   const selectedPendingId = ref(null)
+  const pendingActionLoadingId = ref(null)
+  const groupSendQueue = ref([])
+  const groupQueueProcessing = ref(false)
+  const groupLocalVersion = ref(0)
 
   const sessionActivity = ref({
     group: 0,
@@ -169,6 +174,15 @@ export const useChatStore = defineStore('chat', () => {
 
   const pendingForAdmin = computed(() => pending.value.filter((item) => item.status === 'pending'))
 
+  const groupQueueSize = computed(() => groupSendQueue.value.length + (groupQueueProcessing.value ? 1 : 0))
+
+  const currentInputSending = computed(() => {
+    if (currentSession.value === 'group') {
+      return false
+    }
+    return sending.value
+  })
+
   const selectedPending = computed(() => {
     if (!selectedPendingId.value) {
       return null
@@ -182,6 +196,9 @@ export const useChatStore = defineStore('chat', () => {
 
   const sessionPermissionHint = computed(() => {
     if (currentSession.value === 'group') {
+      if (groupQueueSize.value > 0) {
+        return `可继续输入，小Q 正按发送顺序处理 ${groupQueueSize.value} 条消息。`
+      }
       return '群聊支持参赛者/主办方发言，小Q 会自动判断是否回复。'
     }
     if (currentUser.value === 'admin') {
@@ -376,6 +393,26 @@ export const useChatStore = defineStore('chat', () => {
     openPrivateSession()
   }
 
+  async function ignorePending(itemId) {
+    if (currentUser.value !== 'admin' || pendingActionLoadingId.value) {
+      return
+    }
+    pendingActionLoadingId.value = itemId
+    clearError()
+    try {
+      setDemoRole('admin')
+      await ignorePendingQuestion(itemId)
+      if (selectedPendingId.value === itemId) {
+        selectedPendingId.value = null
+      }
+      await syncSnapshotSilently()
+    } catch (error) {
+      setError(buildErrorMessage(error, '忽略待确认问题失败。'))
+    } finally {
+      pendingActionLoadingId.value = null
+    }
+  }
+
   function backToSessions() {
     currentView.value = 'sessions'
     clearError()
@@ -415,13 +452,10 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
-  async function executeGroupSend(action, withRetry = true) {
-    sending.value = true
-    clearError()
+  function enqueueGroupSend(action) {
     const sender = USER_MAP[action.userKey] || USER_MAP.user
     const userDraftId = createLocalId('local_group_user')
     const thinkingId = createLocalId('local_group_thinking')
-
     const optimisticUserMessage = {
       id: userDraftId,
       user_id: sender.userId,
@@ -439,6 +473,50 @@ export const useChatStore = defineStore('chat', () => {
     groupMessages.value.push(thinkingMessage)
     bumpSessionActivity('group')
 
+    groupSendQueue.value.push({
+      ...action,
+      userDraftId,
+      thinkingId
+    })
+    groupLocalVersion.value += 1
+    void drainGroupSendQueue()
+  }
+
+  async function drainGroupSendQueue() {
+    if (groupQueueProcessing.value) {
+      return
+    }
+    groupQueueProcessing.value = true
+
+    try {
+      while (groupSendQueue.value.length > 0) {
+        const queuedAction = groupSendQueue.value.shift()
+        if (queuedAction) {
+          await executeQueuedGroupSend(queuedAction, true)
+        }
+      }
+      await syncSnapshotAfterGroupQueue(groupLocalVersion.value)
+    } finally {
+      groupQueueProcessing.value = false
+      if (groupSendQueue.value.length > 0) {
+        void drainGroupSendQueue()
+      }
+    }
+  }
+
+  async function syncSnapshotAfterGroupQueue(versionBeforeSync) {
+    try {
+      const data = await fetchInitData()
+      if (versionBeforeSync === groupLocalVersion.value && groupSendQueue.value.length === 0) {
+        applySnapshot(data)
+      }
+    } catch (_error) {
+      // Keep optimistic group messages if final snapshot sync fails.
+    }
+  }
+
+  async function executeQueuedGroupSend(action, withRetry = true) {
+    const sender = USER_MAP[action.userKey] || USER_MAP.user
     try {
       setDemoRole(action.userKey)
       const result = await sendGroupMessage({
@@ -448,22 +526,25 @@ export const useChatStore = defineStore('chat', () => {
       })
 
       if (result?.user_message) {
-        replaceMessage(groupMessages.value, userDraftId, result.user_message)
+        replaceMessage(groupMessages.value, action.userDraftId, result.user_message)
       }
       if (result?.xiaoq_reply) {
-        replaceMessage(groupMessages.value, thinkingId, result.xiaoq_reply)
+        replaceMessage(groupMessages.value, action.thinkingId, result.xiaoq_reply)
       } else {
-        removeMessage(groupMessages.value, thinkingId)
+        removeMessage(groupMessages.value, action.thinkingId)
       }
-
-      await syncSnapshotSilently()
-      clearError()
+      if (!lastFailedAction.value) {
+        clearError()
+      }
     } catch (error) {
-      removeMessage(groupMessages.value, thinkingId)
-      removeMessage(groupMessages.value, userDraftId)
-      setError(buildErrorMessage(error, '群聊发送失败。'), withRetry ? action : null)
-    } finally {
-      sending.value = false
+      removeMessage(groupMessages.value, action.thinkingId)
+      removeMessage(groupMessages.value, action.userDraftId)
+      const retryAction = {
+        kind: 'group',
+        userKey: action.userKey,
+        content: action.content
+      }
+      setError(buildErrorMessage(error, '群聊发送失败。'), withRetry ? retryAction : null)
     }
   }
 
@@ -525,9 +606,6 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   async function sendCurrentMessage(payload) {
-    if (sending.value) {
-      return
-    }
     const normalized = normalizeSendPayload(payload)
     const content = normalized.text
     const file = normalized.file
@@ -536,14 +614,16 @@ export const useChatStore = defineStore('chat', () => {
       if (!content) {
         return
       }
-      await executeGroupSend(
-        {
-          kind: 'group',
-          userKey: currentUser.value,
-          content
-        },
-        true
-      )
+      clearError()
+      enqueueGroupSend({
+        kind: 'group',
+        userKey: currentUser.value,
+        content
+      })
+      return
+    }
+
+    if (sending.value) {
       return
     }
 
@@ -577,7 +657,8 @@ export const useChatStore = defineStore('chat', () => {
       return
     }
     if (action.kind === 'group') {
-      await executeGroupSend(action, true)
+      clearError()
+      enqueueGroupSend(action)
       return
     }
     if (action.kind === 'admin_private') {
@@ -589,6 +670,7 @@ export const useChatStore = defineStore('chat', () => {
     initialized,
     loading,
     sending,
+    currentInputSending,
     errorMessage,
     currentUser,
     currentView,
@@ -596,6 +678,8 @@ export const useChatStore = defineStore('chat', () => {
     groupMessages,
     privateMessages,
     pending,
+    pendingActionLoadingId,
+    groupQueueSize,
     knowledgeItems,
     knowledgeLoading,
     knowledgeError,
@@ -622,6 +706,7 @@ export const useChatStore = defineStore('chat', () => {
     openSession,
     openPrivateSession,
     answerPending,
+    ignorePending,
     setSessionHomeTab,
     backToSessions,
     openKnowledgeEditor,

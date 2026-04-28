@@ -31,6 +31,7 @@ class PendingItem(BaseModel):
     created_at: str
     status: str
     answered_at: Optional[str] = None
+    ignored_at: Optional[str] = None
     answer: Optional[str] = None
     source: Optional[str] = None
 

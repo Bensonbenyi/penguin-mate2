@@ -126,7 +126,8 @@ function handleSwitchHomeTab(tab) {
         :messages="chatStore.currentMessages"
         :can-send="chatStore.canSendCurrentSession"
         :can-upload="chatStore.canUploadCurrentSession"
-        :sending="chatStore.sending"
+        :can-mention="chatStore.currentSession === 'group'"
+        :sending="chatStore.currentInputSending"
         :show-supplement-shortcut="chatStore.currentUser === 'admin' && chatStore.currentSession === 'group'"
         :show-knowledge-editor-shortcut="chatStore.currentUser === 'admin' && chatStore.currentSession === 'group'"
         :hint="chatStore.sessionPermissionHint"
@@ -134,11 +135,13 @@ function handleSwitchHomeTab(tab) {
         :pending-items="chatStore.pendingForAdmin"
         :show-pending-panel="chatStore.currentUser === 'admin' && chatStore.currentSession === 'group'"
         :selected-pending-id="chatStore.selectedPending?.id"
+        :pending-action-loading-id="chatStore.pendingActionLoadingId"
         @back="chatStore.backToSessions"
         @send="handleSend"
         @open-private="handleOpenPrivate"
         @open-knowledge-editor="handleOpenKnowledgeEditor"
         @answer-pending="chatStore.answerPending"
+        @ignore-pending="chatStore.ignorePending"
       />
     </section>
   </main>

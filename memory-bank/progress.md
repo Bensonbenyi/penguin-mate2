@@ -49,3 +49,17 @@
 - 输入框回车发送逻辑已兼容中文输入法 composition 状态：输入法候选确认时不发送，组合完成后再次回车才发送消息。
 - 主办方回答待确认问题时，知识库追加内容改为结构化“问题 + 回答”片段，避免只沉淀答案导致后续检索缺少问题上下文。
 - 验证：`npm run build` 通过；`python -m py_compile routers/chat.py` 通过；`python -m unittest tests.test_phase4_admin_private_route` 在系统 Python 和上级 `.venv` 中都因缺少 `fastapi` 全部跳过，未形成有效后端回归。
+
+### 2026-04-28 主动 @ 与人工忽略
+
+- 群聊支持参赛者通过 `@小Q` / `@小q` 主动触发小Q处理，前端输入 `@` 时会弹出 `@小Q` 候选并可点击补全。
+- 后端识别 @ 小Q 后会去掉 mention 正文并强制处理；若 AI 判断应忽略或 AI 不可用，则转为 pending，保证问题被记录并通知主办方。
+- 主办方待确认问题卡片新增“忽略”操作，点击后需在确认弹窗中确认丢弃；确认后 pending 状态变为 `ignored` 并从待确认列表移除。
+- 验证：`npm run build` 通过；`python -m py_compile routers/chat.py routers/pending.py routers/init.py services/pipeline.py state/memory.py` 通过；`python -m unittest tests.test_phase3_pipeline tests.test_phase3_chat_route tests.test_pending_route` 通过，5 个 FastAPI 依赖缺失相关用例按原逻辑跳过。
+
+### 2026-04-28 群聊连续提问
+
+- 群聊发送不再被小Q思考状态锁住，参赛者和主办方发送问题后可立即继续输入下一条。
+- 前端新增群聊 FIFO 发送队列：每条消息立即显示用户气泡和对应“小Q思考中”占位，后台按发送顺序逐条调用后端并替换对应占位。
+- 队列完成后再同步后端快照；同步期间若有新消息入队，会保留本地乐观消息，避免快照覆盖用户刚输入的问题。
+- 验证：`npm run build` 通过。

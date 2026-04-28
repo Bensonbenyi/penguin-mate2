@@ -137,6 +137,7 @@ class MemoryState:
             "created_at": _now_hhmm(),
             "status": "pending",
             "answered_at": None,
+            "ignored_at": None,
             "answer": None,
             "source": None,
         }
@@ -172,6 +173,22 @@ class MemoryState:
                 item["status"] = "answered"
                 item["answered_at"] = _now_hhmm()
                 item["answer"] = answer
+                item["source"] = source
+                return deepcopy(item)
+        return None
+
+    def mark_pending_as_ignored(
+        self,
+        *,
+        pending_id: str,
+        source: str = "organizer_ignored",
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            for item in self.pending_questions:
+                if item.get("id") != pending_id:
+                    continue
+                item["status"] = "ignored"
+                item["ignored_at"] = _now_hhmm()
                 item["source"] = source
                 return deepcopy(item)
         return None

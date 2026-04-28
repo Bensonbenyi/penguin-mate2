@@ -21,6 +21,10 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  canMention: {
+    type: Boolean,
+    default: false
+  },
   sending: {
     type: Boolean,
     default: false
@@ -52,11 +56,23 @@ const props = defineProps({
   selectedPendingId: {
     type: String,
     default: null
+  },
+  pendingActionLoadingId: {
+    type: String,
+    default: null
   }
 })
 
-const emit = defineEmits(['back', 'send', 'open-private', 'open-knowledge-editor', 'answer-pending'])
+const emit = defineEmits([
+  'back',
+  'send',
+  'open-private',
+  'open-knowledge-editor',
+  'answer-pending',
+  'ignore-pending'
+])
 const messageContainerRef = ref(null)
+const pendingToIgnore = ref(null)
 
 watch(
   () => props.messages.length,
@@ -69,10 +85,26 @@ watch(
   },
   { immediate: true }
 )
+
+function openIgnoreConfirm(item) {
+  pendingToIgnore.value = item
+}
+
+function closeIgnoreConfirm() {
+  pendingToIgnore.value = null
+}
+
+function confirmIgnorePending() {
+  if (!pendingToIgnore.value) {
+    return
+  }
+  emit('ignore-pending', pendingToIgnore.value.id)
+  pendingToIgnore.value = null
+}
 </script>
 
 <template>
-  <section class="flex h-full min-h-0 flex-col bg-slate-50">
+  <section class="relative flex h-full min-h-0 flex-col bg-slate-50">
     <header class="flex h-14 items-center border-b border-slate-200 bg-white px-3">
       <button class="mr-2 rounded-lg px-2 py-1 text-slate-600 hover:bg-slate-100" @click="emit('back')">←</button>
       <h2 class="text-sm font-semibold text-slate-800">{{ props.title }}</h2>
@@ -114,12 +146,22 @@ watch(
             <span class="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-800">待确认</span>
           </div>
           <p class="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-600">{{ item.question }}</p>
-          <button
-            class="mt-2 w-full rounded-md bg-slate-900 px-2 py-1.5 text-xs font-medium text-white transition hover:bg-slate-700"
-            @click="emit('answer-pending', item.id)"
-          >
-            回答这条
-          </button>
+          <div class="mt-2 grid grid-cols-[1fr_auto] gap-2">
+            <button
+              class="rounded-md bg-slate-900 px-2 py-1.5 text-xs font-medium text-white transition hover:bg-slate-700 disabled:bg-slate-300"
+              :disabled="props.pendingActionLoadingId === item.id"
+              @click="emit('answer-pending', item.id)"
+            >
+              回答
+            </button>
+            <button
+              class="rounded-md border border-slate-200 px-2 py-1.5 text-xs font-medium text-slate-500 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 disabled:bg-slate-100"
+              :disabled="props.pendingActionLoadingId === item.id"
+              @click="openIgnoreConfirm(item)"
+            >
+              忽略
+            </button>
+          </div>
         </article>
       </div>
     </div>
@@ -141,12 +183,39 @@ watch(
       v-if="props.canSend"
       :disabled="!props.canSend"
       :can-upload="props.canUpload"
+      :can-mention="props.canMention"
       :sending="props.sending"
       :hint="props.hint"
       @send="(payload) => emit('send', payload)"
     />
     <div v-else class="border-t border-slate-200 bg-white px-3 py-4">
       <p class="text-xs text-slate-500">{{ props.hint }}</p>
+    </div>
+
+    <div
+      v-if="pendingToIgnore"
+      class="absolute inset-0 z-20 grid place-items-center bg-slate-950/35 px-5"
+    >
+      <div class="w-full rounded-xl bg-white p-4 shadow-2xl">
+        <p class="text-sm font-semibold text-slate-900">确认丢弃此问题？</p>
+        <p class="mt-2 line-clamp-3 text-xs leading-relaxed text-slate-600">
+          {{ pendingToIgnore.question }}
+        </p>
+        <div class="mt-4 grid grid-cols-2 gap-2">
+          <button
+            class="rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-50"
+            @click="closeIgnoreConfirm"
+          >
+            取消
+          </button>
+          <button
+            class="rounded-lg bg-rose-500 px-3 py-2 text-sm font-semibold text-white transition hover:bg-rose-600"
+            @click="confirmIgnorePending"
+          >
+            确认丢弃
+          </button>
+        </div>
+      </div>
     </div>
   </section>
 </template>
